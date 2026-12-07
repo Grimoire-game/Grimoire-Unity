@@ -182,11 +182,11 @@ namespace Grimoire.PluginV2
                 return;
             }
 
-            GrimoireReflect.SetStaticDelegate(logType, "InfoSink",
+            GrimoireReflect.SetStaticValue(logType, "InfoSink",
                 (Action<string>)(msg => Debug.Log($"[Grimoire] {msg}")));
-            GrimoireReflect.SetStaticDelegate(logType, "WarnSink",
+            GrimoireReflect.SetStaticValue(logType, "WarnSink",
                 (Action<string>)(msg => Debug.LogWarning($"[Grimoire] {msg}")));
-            GrimoireReflect.SetStaticDelegate(logType, "ErrorSink",
+            GrimoireReflect.SetStaticValue(logType, "ErrorSink",
                 (Action<string>)(msg => Debug.LogError($"[Grimoire] {msg}")));
 
             Debug.Log("[GrimoireBootstrap] GrimoireLog → Unity Debug configured.");
@@ -203,17 +203,17 @@ namespace Grimoire.PluginV2
                 return;
             }
 
-            GrimoireReflect.SetStaticDelegate(storageType, "HasKeyImpl",
+            GrimoireReflect.SetStaticValue(storageType, "HasKeyImpl",
                 (Func<string, bool>)(key => PlayerPrefs.HasKey(key)));
-            GrimoireReflect.SetStaticDelegate(storageType, "GetStringImpl",
+            GrimoireReflect.SetStaticValue(storageType, "GetStringImpl",
                 (Func<string, string>)(key => PlayerPrefs.GetString(key, "")));
-            GrimoireReflect.SetStaticDelegate(storageType, "SetStringImpl",
+            GrimoireReflect.SetStaticValue(storageType, "SetStringImpl",
                 (Action<string, string>)((k, v) => PlayerPrefs.SetString(k, v)));
-            GrimoireReflect.SetStaticDelegate(storageType, "SaveImpl",
+            GrimoireReflect.SetStaticValue(storageType, "SaveImpl",
                 (Action)(() => PlayerPrefs.Save()));
-            GrimoireReflect.SetStaticDelegate(storageType, "DeleteKeyImpl",
+            GrimoireReflect.SetStaticValue(storageType, "DeleteKeyImpl",
                 (Action<string>)(key => PlayerPrefs.DeleteKey(key)));
-            GrimoireReflect.SetStaticDelegate(storageType, "DeleteAllImpl",
+            GrimoireReflect.SetStaticValue(storageType, "DeleteAllImpl",
                 (Action)(() => PlayerPrefs.DeleteAll()));
 
             Debug.Log("[GrimoireBootstrap] GrimoireStorage → PlayerPrefs configured.");

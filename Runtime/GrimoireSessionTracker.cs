@@ -32,10 +32,6 @@ namespace Grimoire.PluginV2
                  "Disable if you want to call StartSession() manually (e.g. after login).")]
         [SerializeField] private bool _autoStartOnAwake = true;
 
-        [Header("API")]
-        [Tooltip("Grimoire API base URL. Leave empty to use the default.")]
-        [SerializeField] private string _apiBaseUrl = "https://api.usegrimoire.com/api";
-
         [Header("Flushing")]
         [Tooltip("How often (in seconds) queued events are sent to the platform.")]
         [SerializeField] private float _flushIntervalSeconds = 3f;
@@ -70,8 +66,9 @@ namespace Grimoire.PluginV2
         /// <summary>API base URL used when flushing events.</summary>
         public string ApiBaseUrl
         {
-            get => _apiBaseUrl;
-            set => _apiBaseUrl = value ?? "";
+            get => GrimoireApiEndpoint.Origin + "/api";
+            [Obsolete("Grimoire always uses the live API.")]
+            set { }
         }
 
         /// <summary>True while a playthrough session is actively tracking.</summary>
@@ -248,14 +245,7 @@ namespace Grimoire.PluginV2
                 return;
             }
 
-            // Set API base URL
-            if (!string.IsNullOrWhiteSpace(_apiBaseUrl))
-            {
-                var apiProp = sessionType.GetProperty("ApiBaseUrl",
-                    BindingFlags.Public | BindingFlags.Static);
-                if (apiProp != null && apiProp.CanWrite)
-                    apiProp.SetValue(null, _apiBaseUrl.TrimEnd('/'));
-            }
+            GrimoireReflect.SetStaticValue(sessionType, "ApiBaseUrl", ApiBaseUrl);
 
             // Wire up the HTTP flush sink
             // Signature: Action<string url, string json, Action<bool> onComplete>
@@ -548,9 +538,18 @@ namespace Grimoire.PluginV2
 
         private IEnumerator PostJson(string url, string json, Action<bool> onComplete)
         {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var eventUri) ||
+                (eventUri.Scheme != Uri.UriSchemeHttp && eventUri.Scheme != Uri.UriSchemeHttps))
+            {
+                onComplete?.Invoke(false);
+                yield break;
+            }
+
+            // The export supplies the event route and query. The plugin owns the host.
+            var liveUrl = GrimoireApiEndpoint.Origin + eventUri.PathAndQuery;
             byte[] body = Encoding.UTF8.GetBytes(json);
 
-            using (var req = new UnityWebRequest(url, "POST"))
+            using (var req = new UnityWebRequest(liveUrl, "POST"))
             {
                 req.uploadHandler   = new UploadHandlerRaw(body);
                 req.downloadHandler = new DownloadHandlerBuffer();
