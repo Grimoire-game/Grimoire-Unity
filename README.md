@@ -38,9 +38,9 @@ Add the package to your project via the Package Manager:
 2. **Sign in** with your Grimoire account (2FA is supported).
 3. **Choose your company and game** from the dropdowns.
 
-The selected company and game are stored per Unity project. Settings (API base
-URL, game language) are stored per-user in `EditorPrefs`; nothing is written to
-files that could be committed.
+The plugin connects to the live Grimoire API at `https://api.usegrimoire.com`.
+It stores the selected company, game, and preview language in the current user's
+Unity Editor preferences for each project.
 
 ## Usage
 

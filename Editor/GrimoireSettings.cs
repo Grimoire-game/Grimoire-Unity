@@ -5,12 +5,11 @@ namespace Grimoire.PluginV2.Editor
     /// <summary>
     /// Plugin configuration, stored in EditorPrefs: per-user and per-machine,
     /// so session tokens never end up in version control. Keys are scoped by
-    /// project GUID because the selected game (and possibly the server) differ
-    /// between projects sharing the same machine.
+    /// project GUID so each project can select its own game.
     /// </summary>
     public static class GrimoireSettings
     {
-        public const string DefaultApiBaseUrl = "https://api.usegrimoire.com";
+        public const string DefaultApiBaseUrl = GrimoireApiEndpoint.Origin;
 
         /// <summary>Workspace (company / game) selection changed.</summary>
         public static event System.Action Changed;
@@ -26,8 +25,9 @@ namespace Grimoire.PluginV2.Editor
 
         public static string ApiBaseUrl
         {
-            get => Normalize(EditorPrefs.GetString(Key("ApiBaseUrl"), DefaultApiBaseUrl));
-            set => EditorPrefs.SetString(Key("ApiBaseUrl"), Normalize(value));
+            get => DefaultApiBaseUrl;
+            [System.Obsolete("Grimoire always uses the live API.")]
+            set { }
         }
 
         public static string CompanyId
@@ -166,16 +166,6 @@ namespace Grimoire.PluginV2.Editor
         {
             get => EditorPrefs.GetString(Key("SessionUserId"), "");
             set => EditorPrefs.SetString(Key("SessionUserId"), value ?? "");
-        }
-
-        private static string Normalize(string url)
-        {
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                return DefaultApiBaseUrl;
-            }
-
-            return url.Trim().TrimEnd('/');
         }
     }
 }

@@ -1053,18 +1053,6 @@ namespace Grimoire.PluginV2.Editor
                 EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.Space(6);
 
-            EditorGUI.BeginChangeCheck();
-            EditorGUILayout.LabelField("API base URL", GrimoireEditorStyles.FieldLabelStyle);
-            var apiBaseUrl = EditorGUILayout.TextField(
-                new GUIContent("", "Default: " + GrimoireSettings.DefaultApiBaseUrl),
-                GrimoireSettings.ApiBaseUrl);
-            if (EditorGUI.EndChangeCheck())
-            {
-                GrimoireSettings.ApiBaseUrl = apiBaseUrl;
-                GrimoireObjectKeyResolver.InvalidateCache();
-            }
-
-            EditorGUILayout.Space(4);
             GrimoireGameLanguages.EnsureLoaded();
             GrimoireGameLanguagePreview.EnsureLoaded();
             EditorGUILayout.LabelField("Game language", GrimoireEditorStyles.FieldLabelStyle);

@@ -33,11 +33,15 @@ namespace Grimoire.PluginV2
             return null;
         }
 
-        public static void SetStaticDelegate(Type type, string memberName, object value)
+        public static void SetStaticValue(Type type, string memberName, object value)
         {
             var field = type.GetField(memberName,
                 BindingFlags.Public | BindingFlags.Static);
-            if (field != null) { field.SetValue(null, value); return; }
+            if (field != null)
+            {
+                if (!field.IsLiteral && !field.IsInitOnly) field.SetValue(null, value);
+                return;
+            }
 
             var prop = type.GetProperty(memberName,
                 BindingFlags.Public | BindingFlags.Static);
