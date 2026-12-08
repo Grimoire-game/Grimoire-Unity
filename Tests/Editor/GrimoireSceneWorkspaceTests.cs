@@ -9,6 +9,38 @@ namespace Grimoire.PluginV2.Editor.Tests
     public sealed class GrimoireSceneWorkspaceTests
     {
         [Test]
+        public void PendingTransformKeepsSceneControlsStableBetweenChanges()
+        {
+            var target = new GameObject("Pending scene object");
+            var link = target.AddComponent<GrimoireObjectLink>();
+            link.ObjectKey = "house/player";
+            GrimoireGameEngineDirtyTracker.MarkClean(link);
+            var notifications = 0;
+            void OnChanged() => notifications++;
+            GrimoireGameEngineDirtyTracker.Changed += OnChanged;
+            try
+            {
+                target.transform.position = Vector3.right;
+                Assert.IsTrue(GrimoireGameEngineDirtyTracker.FindPending(link).PositionDirty);
+                Assert.AreEqual(1, notifications);
+                GrimoireGameEngineDirtyTracker.GetPendingChanges();
+                Assert.AreEqual(1, notifications, "An unchanged pending edit must not rebuild the Scene controls.");
+
+                target.transform.position = 2f * Vector3.right;
+                Assert.AreEqual(target.transform.position, GrimoireGameEngineDirtyTracker.FindPending(link).Position);
+                Assert.AreEqual(2, notifications);
+                target.transform.position = Vector3.zero;
+                Assert.IsFalse(GrimoireGameEngineDirtyTracker.IsGameEngineDirty(link));
+                Assert.AreEqual(3, notifications);
+            }
+            finally
+            {
+                GrimoireGameEngineDirtyTracker.Changed -= OnChanged;
+                Object.DestroyImmediate(target);
+            }
+        }
+
+        [Test]
         public void UnlinkedChildAppearsAndSelectionStaysInSyncWithHierarchy()
         {
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
