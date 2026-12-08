@@ -56,7 +56,10 @@ in its details to add an Object Link and load its fields. If the GameObject alre
 has an Object Link, **Scene binding** shows its current target. Choose a library
 object and click **Link to** or **Relink to** to use it. **Remove Object Link**
 removes the component. If another script requires it, **Unlink** clears the
-connection and leaves the component available for a new binding.
+connection and leaves the component available for a new binding. A component with
+an empty object key and UUID appears as **Unlinked** and is ignored by **Sync
+everything**. Selecting **Link to** assigns an object to the existing component.
+Objects selected by UUID remain connected even when they have no Code ID.
 
 The library loads each resource in pages and also shows imported dialog assets
 and synced variables in the project. You can import or update a dialog, or sync

@@ -15,6 +15,7 @@ namespace Grimoire.PluginV2.Editor.Tests
             var root = new GameObject("Grimoire Scene Test Root");
             var child = new GameObject("Unlinked Child");
             child.transform.SetParent(root.transform);
+            var placeholder = child.AddComponent<GrimoireObjectLink>();
             var view = new GrimoireSceneWorkspaceView(_ => null, _ => null, _ => { },
                 () => { }, () => { });
             try
@@ -29,6 +30,13 @@ namespace Grimoire.PluginV2.Editor.Tests
                 var childIndex = list.selectedIndex;
                 Assert.That(childIndex, Is.GreaterThanOrEqualTo(0),
                     "The unlinked child should be in the Scene list.");
+                Assert.That(host.Q<Label>(className: "scene-link-name").text, Is.EqualTo("Ready to bind"));
+                Assert.IsTrue(host.Query<Label>().ToList().Exists(label => label.text.EndsWith("2 unlinked")));
+
+                placeholder.CachedObjectId = "assigned-uuid";
+                view.Refresh();
+                Assert.That(host.Q<Label>(className: "scene-linked-badge").text, Is.EqualTo("Linked"));
+                Assert.IsTrue(host.Query<Label>().ToList().Exists(label => label.text.EndsWith("1 unlinked")));
 
                 Selection.activeGameObject = root;
                 view.RefreshSelection();

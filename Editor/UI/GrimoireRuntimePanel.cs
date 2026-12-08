@@ -1335,7 +1335,7 @@ namespace Grimoire.PluginV2.Editor
 
             foreach (var link in UnityEngine.Object.FindObjectsOfType<GrimoireObjectLink>(true))
             {
-                if (!link.HasKey)
+                if (!link.IsLinked)
                 {
                     continue;
                 }
@@ -1399,7 +1399,7 @@ namespace Grimoire.PluginV2.Editor
 
             foreach (var link in links)
             {
-                if (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId))
+                if (!link.IsLinked)
                 {
                     continue;
                 }

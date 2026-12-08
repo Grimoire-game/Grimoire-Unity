@@ -133,7 +133,7 @@ namespace Grimoire.PluginV2.Editor
 
             var linkedObjects = new HashSet<GameObject>();
             foreach (var link in UnityEngine.Object.FindObjectsOfType<GrimoireObjectLink>(true))
-                if (link.HasKey) linkedObjects.Add(link.gameObject);
+                if (link.IsLinked) linkedObjects.Add(link.gameObject);
             foreach (var link in UnityEngine.Object.FindObjectsOfType<GrimoireTextLink>(true))
                 if (link.HasCode) linkedObjects.Add(link.gameObject);
             foreach (var player in UnityEngine.Object.FindObjectsOfType<GrimoireDialogPlayer>(true))

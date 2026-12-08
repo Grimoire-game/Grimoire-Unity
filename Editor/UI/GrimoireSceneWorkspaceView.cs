@@ -84,7 +84,7 @@ namespace Grimoire.PluginV2.Editor
             GrimoireGameLanguagePreview.Changed += RefreshDetail;
             GrimoireObjectLink.NestedSnapshotsChanged += OnNestedSnapshotChanged;
             GrimoireObjectLink.RuntimeFieldChanged += OnRuntimeFieldChanged;
-            GrimoireObjectCache.Updated += RefreshDetail;
+            GrimoireObjectCache.Updated += QueueRefresh;
             GrimoireGameLanguages.EnsureLoaded();
             GrimoireGameLanguagePreview.EnsureLoaded();
             Refresh();
@@ -104,7 +104,7 @@ namespace Grimoire.PluginV2.Editor
             GrimoireGameLanguagePreview.Changed -= RefreshDetail;
             GrimoireObjectLink.NestedSnapshotsChanged -= OnNestedSnapshotChanged;
             GrimoireObjectLink.RuntimeFieldChanged -= OnRuntimeFieldChanged;
-            GrimoireObjectCache.Updated -= RefreshDetail;
+            GrimoireObjectCache.Updated -= QueueRefresh;
             EditorApplication.delayCall -= FlushRefresh;
             _refreshQueued = false;
         }
@@ -271,6 +271,7 @@ namespace Grimoire.PluginV2.Editor
         {
             if (gameObject == null || (gameObject.hideFlags & HideFlags.HideInHierarchy) != 0) return;
             var objectLink = gameObject.GetComponent<GrimoireObjectLink>();
+            if (objectLink != null && !objectLink.IsLinked) objectLink = null;
             var textLink = gameObject.GetComponent<GrimoireTextLink>();
             _items.Add(new SceneItem
             {
@@ -604,7 +605,7 @@ namespace Grimoire.PluginV2.Editor
             }) { text = "Open Inspector" });
             _detail.Add(actions);
 
-            if (link != null) RenderObjectDetail(selected, link);
+            if (link != null && link.IsLinked) RenderObjectDetail(selected, link);
             else if (textLink != null) RenderTextDetail(selected, textLink);
             else RenderUnlinkedDetail(selected);
         }

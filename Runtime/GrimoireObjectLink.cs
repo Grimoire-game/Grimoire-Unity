@@ -134,6 +134,9 @@ namespace Grimoire.PluginV2
 
         public bool HasKey => !string.IsNullOrWhiteSpace(_objectKey);
 
+        /// <summary>A component can remain on a GameObject before a Grimoire object is assigned.</summary>
+        public bool IsLinked => HasKey || !string.IsNullOrWhiteSpace(_cachedObjectId);
+
         public GrimoireObjectLinkSource DataSource
         {
             get => _dataSource;

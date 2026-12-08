@@ -129,7 +129,7 @@ namespace Grimoire.PluginV2.Editor
             foreach (var link in objects)
             {
                 if (!IsCurrent(generation, gameId)) return;
-                if (link == null || !link.HasKey) continue;
+                if (link == null || !link.IsLinked) continue;
                 var result = await GrimoireLinkedFieldStore.RefreshFromGrimoireAsync(
                     link, preserveLocalEdits: true, catalog: _catalog);
                 if (!result.Success) errors.Add($"object '{link.ObjectKey}' ({result.Error})");
