@@ -244,9 +244,11 @@ namespace Grimoire.PluginV2.Editor
             for (var i = 0; i < objectLinks.Count; i++)
             {
                 var link = objectLinks[i];
+                if (link == null || !link.IsLinked) continue;
+                var objectKey = link.ObjectKey;
                 if (Cancelled(
                         progress,
-                        $"Updating object {i + 1}/{objectLinks.Count}: {link.ObjectKey}",
+                        $"Updating object {i + 1}/{objectLinks.Count}: {(link.HasKey ? objectKey : link.CachedObjectId)}",
                         Portion(0.55f, 0.4f, i, objectLinks.Count),
                         summary))
                 {
@@ -256,10 +258,11 @@ namespace Grimoire.PluginV2.Editor
                 }
 
                 var objectId = link.CachedObjectId;
-                if (string.IsNullOrEmpty(objectId) && link.HasKey)
+                if (string.IsNullOrWhiteSpace(objectId))
                 {
                     var resolved = await GrimoireObjectKeyResolver.ResolveAsync(
-                        gameId, link.ObjectKey);
+                        gameId, objectKey);
+                    if (link == null || link.ObjectKey != objectKey || link.CachedObjectId != objectId) continue;
                     if (!resolved.Success)
                     {
                         AddFailure(summary, $"Object '{link.ObjectKey}'", resolved.Error);
@@ -273,6 +276,7 @@ namespace Grimoire.PluginV2.Editor
 
                 var refreshed = await LoadObjectCached(
                     gameId, objectId, catalog, objectCache, syncedDialogs);
+                if (link == null || link.CachedObjectId != objectId) continue;
                 if (!refreshed.Success)
                 {
                     AddFailure(summary, $"Object '{link.ObjectKey}'", refreshed.Error);
@@ -298,6 +302,7 @@ namespace Grimoire.PluginV2.Editor
                     {
                         var resolved = await GrimoireObjectKeyResolver.ResolveAsync(
                             gameId, reference.CodeId);
+                        if (link == null || link.CachedObjectId != objectId) break;
                         if (!resolved.Success)
                         {
                             AddFailure(
@@ -321,6 +326,7 @@ namespace Grimoire.PluginV2.Editor
 
                     var nested = await LoadObjectCached(
                         gameId, nestedId, catalog, objectCache, syncedDialogs);
+                    if (link == null || link.CachedObjectId != objectId) break;
                     if (nested.Success)
                     {
                         link.RememberNestedSnapshot(CloneSnapshot(nested.Data.Snapshot));
@@ -517,11 +523,12 @@ namespace Grimoire.PluginV2.Editor
             }
         }
 
-        private static List<GrimoireObjectLink> CollectObjectLinks()
+        internal static List<GrimoireObjectLink> CollectObjectLinks()
         {
             var result = new List<GrimoireObjectLink>();
             GrimoireGameEngineDirtyTracker.CollectSceneLinks(result);
             AddPrefabComponents(result);
+            result.RemoveAll(link => link == null || !link.IsLinked);
             return Distinct(result);
         }
 

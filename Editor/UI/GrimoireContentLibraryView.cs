@@ -1317,7 +1317,8 @@ namespace Grimoire.PluginV2.Editor
             var link = target.GetComponent<GrimoireObjectLink>();
             var current = link != null && link.HasKey ? link.ObjectKey : link?.CachedObjectId;
             if (link != null)
-                Info(string.IsNullOrEmpty(current) ? $"'{target.name}' has an empty Object Link." : $"'{target.name}' is linked to {current}.");
+                Info(link.IsLinked ? $"'{target.name}' is linked to {current}."
+                    : $"'{target.name}' is unlinked. Binding will use its existing Object Link component.");
 
             var actions = Row("actions");
             var boundToSelection = link != null && link.CachedObjectId == item.Object.id &&
@@ -1327,7 +1328,7 @@ namespace Grimoire.PluginV2.Editor
                 var bind = new Button(() => ChangeSceneBinding(target, item, remove: false))
                 {
                     text = link == null ? $"Bind to selected: {target.name}" :
-                        string.IsNullOrEmpty(current) ? $"Link to {item.Name}" : $"Relink to {item.Name}",
+                        link.IsLinked ? $"Relink to {item.Name}" : $"Link to {item.Name}",
                     tooltip = $"Use '{item.Name}' for the Object Link on '{target.name}'.",
                 };
                 bind.AddToClassList("primary");
@@ -1383,7 +1384,7 @@ namespace Grimoire.PluginV2.Editor
             var previous = GrimoireGameEngineSync.CaptureIdentity(link);
             var originalId = previous.ObjectId;
             var originalKey = link != null ? link.ObjectKey : null;
-            if (link != null && string.IsNullOrEmpty(previous.ObjectId))
+            if (link != null && link.IsLinked && string.IsNullOrEmpty(previous.ObjectId))
             {
                 previous.ObjectId = link.ApiSnapshot?.ObjectId;
                 if (string.IsNullOrEmpty(previous.ObjectId) && link.HasKey)

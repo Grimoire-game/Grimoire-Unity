@@ -18,6 +18,36 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [Test]
+        public void FullSyncIgnoresUnassignedSceneAndPrefabLinksUntilBound()
+        {
+            var sceneObject = new GameObject("Interactable");
+            var prefabPath = AssetDatabase.GenerateUniqueAssetPath("Assets/GrimoireSyncPlaceholder.prefab");
+            try
+            {
+                var link = sceneObject.AddComponent<GrimoireObjectLink>();
+                var prefab = PrefabUtility.SaveAsPrefabAsset(sceneObject, prefabPath);
+                var prefabLink = prefab.GetComponent<GrimoireObjectLink>();
+                var unassigned = GrimoireSyncEverything.CollectObjectLinks();
+                CollectionAssert.DoesNotContain(unassigned, link);
+                CollectionAssert.DoesNotContain(unassigned, prefabLink);
+
+                var selected = BindingTarget("object-uuid", "");
+                Assert.AreSame(link, GrimoireContentLibraryView.ApplySceneBinding(sceneObject, selected));
+                Assert.IsTrue(link.IsLinked);
+                Assert.AreEqual(1, sceneObject.GetComponents<GrimoireObjectLink>().Length);
+                prefabLink.ObjectKey = "house/diary";
+                var assigned = GrimoireSyncEverything.CollectObjectLinks();
+                CollectionAssert.Contains(assigned, link);
+                CollectionAssert.Contains(assigned, prefabLink);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(prefabPath);
+                Object.DestroyImmediate(sceneObject);
+            }
+        }
+
+        [Test]
         public void EmptyLinkCanBeReusedAndRelinkedWithoutCarryingOverTheOldObject()
         {
             var mom = new GameObject("Mom");

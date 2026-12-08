@@ -52,6 +52,9 @@ namespace Grimoire.PluginV2.Editor
         {
             var link = (GrimoireObjectLink)target;
 
+            if (!link.IsLinked)
+                EditorGUILayout.HelpBox("Unlinked. Pick a Grimoire object to connect this component.", MessageType.Info);
+
             using (new EditorGUI.DisabledScope(true))
             {
                 EditorGUILayout.TextField(
@@ -78,8 +81,7 @@ namespace Grimoire.PluginV2.Editor
 
         private void DrawFunctionsSection(GrimoireObjectLink link)
         {
-            if (link.ActiveSource != GrimoireObjectDataSource.ConnectedSnapshot ||
-                (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId) && !link.HasSnapshot)) return;
+            if (link.ActiveSource != GrimoireObjectDataSource.ConnectedSnapshot || !link.IsLinked) return;
 
             EditorGUILayout.Space(5);
             _functionsFoldout = EditorGUILayout.Foldout(_functionsFoldout, "Functions", true, EditorStyles.foldoutHeader);
@@ -222,7 +224,7 @@ namespace Grimoire.PluginV2.Editor
                     link.SyncIdName = syncIdName;
                     EditorUtility.SetDirty(link);
 
-                    if (link.HasKey || !string.IsNullOrEmpty(link.CachedObjectId))
+                    if (link.IsLinked)
                     {
                         SyncUpsert(link, "Updated game_engine_data sync fields (queued for review).");
                     }
@@ -318,7 +320,7 @@ namespace Grimoire.PluginV2.Editor
                     }
                 }
 
-                using (new EditorGUI.DisabledScope(!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId)))
+                using (new EditorGUI.DisabledScope(!link.IsLinked))
                 {
                     if (GUILayout.Button("Open in Connect"))
                     {
@@ -332,7 +334,7 @@ namespace Grimoire.PluginV2.Editor
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(
                        _syncing || Application.isPlaying ||
-                       (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId))))
+                       !link.IsLinked))
             {
                 if (GUILayout.Button(
                         new GUIContent(
@@ -446,7 +448,7 @@ namespace Grimoire.PluginV2.Editor
 
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(
-                       _syncing || (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId))))
+                       _syncing || !link.IsLinked))
             {
                 if (GUILayout.Button(
                         new GUIContent(
@@ -676,7 +678,7 @@ namespace Grimoire.PluginV2.Editor
             EditorGUILayout.BeginHorizontal();
             using (new EditorGUI.DisabledScope(
                        _syncing || stubCount == 0 ||
-                       (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId))))
+                       !link.IsLinked))
             {
                 if (GUILayout.Button(
                         new GUIContent(

@@ -550,7 +550,7 @@ namespace Grimoire.PluginV2.Editor
             var active = Selection.activeGameObject;
             var link = active != null ? active.GetComponent<GrimoireObjectLink>() : null;
 
-            if (link == null)
+            if (link == null || !link.IsLinked)
             {
                 ++_loadGeneration;
                 _link = null;
@@ -636,28 +636,23 @@ namespace Grimoire.PluginV2.Editor
 
         private async void LoadLink(GrimoireObjectLink link, bool force = false)
         {
-            _link = link;
-            _error = null;
-            _document = force ? _document : null;
-
-            if (!GrimoireSettings.IsConfigured)
-            {
-                Repaint();
-                return;
-            }
-
-            if (!link.HasKey)
-            {
-                _error = "This GrimoireObjectLink has no object key set.";
-                Repaint();
-                return;
-            }
-
             var generation = ++_loadGeneration;
+            _link = link.IsLinked ? link : null;
+            _error = null;
+            _document = force && _link != null ? _document : null;
+            _loading = false;
+            _statusMessage = null;
+
+            if (_link == null || !GrimoireSettings.IsConfigured)
+            {
+                Repaint();
+                return;
+            }
+
             var gameId = GrimoireSettings.GameId;
 
             _loading = true;
-            _statusMessage = $"Resolving '{link.ObjectKey}'...";
+            _statusMessage = link.HasKey ? $"Resolving '{link.ObjectKey}'..." : "Loading object...";
             Repaint();
 
             var hasSession = await GrimoireAuthSession.EnsureFreshTokenAsync();
@@ -702,7 +697,7 @@ namespace Grimoire.PluginV2.Editor
                 return;
             }
 
-            if (!view.Success && resolvedFromCache && view.HttpStatus == 404)
+            if (!view.Success && resolvedFromCache && view.HttpStatus == 404 && link.HasKey)
             {
                 link.CachedObjectId = "";
                 GrimoireObjectKeyResolver.InvalidateCache(gameId);
