@@ -21,7 +21,17 @@ namespace Grimoire.PluginV2.Editor
             public Vector3 Euler;
             public Vector3 Scale;
             public string Name;
-            public bool HasSyncedBaseline;
+        }
+
+        private sealed class TrackedTransform
+        {
+            public readonly Snapshot Baseline;
+            public Snapshot LastReported;
+
+            public TrackedTransform(Snapshot current)
+            {
+                Baseline = LastReported = current;
+            }
         }
 
         public sealed class PendingChange
@@ -48,8 +58,8 @@ namespace Grimoire.PluginV2.Editor
                 PositionDirty || RotationDirty || ScaleDirty || IdNameDirty;
         }
 
-        private static readonly Dictionary<UnityObjectId, Snapshot> Baselines =
-            new Dictionary<UnityObjectId, Snapshot>();
+        private static readonly Dictionary<UnityObjectId, TrackedTransform> Transforms =
+            new Dictionary<UnityObjectId, TrackedTransform>();
 
         private static readonly List<PendingChange> PendingBuffer = new List<PendingChange>();
         private static readonly List<GrimoireObjectLink> LinkBuffer = new List<GrimoireObjectLink>();
@@ -65,12 +75,12 @@ namespace Grimoire.PluginV2.Editor
         {
             EditorApplication.update += OnEditorUpdate;
             EditorApplication.hierarchyChanged += () => _nextFullRefreshAt = 0;
-            AssemblyReloadEvents.beforeAssemblyReload += Baselines.Clear;
+            AssemblyReloadEvents.beforeAssemblyReload += Transforms.Clear;
             GrimoireObjectLink.EditorDestroyed += link =>
             {
                 if (link != null)
                 {
-                    Baselines.Remove(UnityObjectId.Of(link));
+                    Transforms.Remove(UnityObjectId.Of(link));
                     NotifyIfDirtyCountChanged();
                 }
             };
@@ -87,7 +97,7 @@ namespace Grimoire.PluginV2.Editor
                 return;
             }
 
-            Baselines[UnityObjectId.Of(link)] = Capture(link, hasSyncedBaseline: true);
+            Transforms[UnityObjectId.Of(link)] = new TrackedTransform(Capture(link));
             RefreshPending(forceNotify: true);
         }
 
@@ -98,7 +108,7 @@ namespace Grimoire.PluginV2.Editor
                 return;
             }
 
-            Baselines.Remove(UnityObjectId.Of(link));
+            Transforms.Remove(UnityObjectId.Of(link));
             RefreshPending(forceNotify: true);
         }
 
@@ -177,15 +187,16 @@ namespace Grimoire.PluginV2.Editor
                 }
 
                 var id = UnityObjectId.Of(link);
-                if (!Baselines.TryGetValue(id, out var baseline))
+                var current = Capture(link);
+                if (!Transforms.TryGetValue(id, out var tracked))
                 {
                     // First sighting this session: treat current pose as clean
                     // so already-synced scene objects don't all show as pending.
-                    baseline = Capture(link, hasSyncedBaseline: true);
-                    Baselines[id] = baseline;
+                    tracked = new TrackedTransform(current);
+                    Transforms[id] = tracked;
                 }
 
-                var change = BuildChange(link, baseline);
+                var change = BuildChange(link, current, tracked.Baseline);
                 if (change.IsDirty)
                 {
                     dirtyCount++;
@@ -199,23 +210,18 @@ namespace Grimoire.PluginV2.Editor
                     PendingBuffer.Insert(0, change);
                 }
 
-                if (HasLiveMoved(link, baseline))
+                if (HasLiveMoved(current, tracked.LastReported))
                 {
+                    tracked.LastReported = current;
                     valuesMoved = true;
                 }
             }
 
             DirtyCount = dirtyCount;
 
-            if (forceNotify || dirtyCount != _lastDirtyCount || (valuesMoved && DirtyCount > 0))
+            if (forceNotify || dirtyCount != _lastDirtyCount || valuesMoved)
             {
                 _lastDirtyCount = dirtyCount;
-                Changed?.Invoke();
-            }
-            else if (valuesMoved)
-            {
-                // Selected object moving while still "clean" baseline — still repaint
-                // Sync UI so numbers stay live.
                 Changed?.Invoke();
             }
         }
@@ -226,44 +232,42 @@ namespace Grimoire.PluginV2.Editor
             return active != null && link != null && link.gameObject == active;
         }
 
-        private static bool HasLiveMoved(GrimoireObjectLink link, Snapshot baseline)
+        private static bool HasLiveMoved(Snapshot current, Snapshot previous)
         {
-            var t = link.transform;
-            return !Approximately(t.position, baseline.Position) ||
-                   !ApproximatelyEuler(t.eulerAngles, baseline.Euler) ||
-                   !Approximately(t.localScale, baseline.Scale) ||
-                   !string.Equals(link.gameObject.name, baseline.Name, StringComparison.Ordinal);
+            return !Approximately(current.Position, previous.Position) ||
+                   !ApproximatelyEuler(current.Euler, previous.Euler) ||
+                   !Approximately(current.Scale, previous.Scale) ||
+                   !string.Equals(current.Name, previous.Name, StringComparison.Ordinal);
         }
 
-        private static PendingChange BuildChange(GrimoireObjectLink link, Snapshot baseline)
+        private static PendingChange BuildChange(GrimoireObjectLink link, Snapshot current, Snapshot baseline)
         {
-            var t = link.transform;
             var change = new PendingChange
             {
                 Link = link,
-                GameObjectName = link.gameObject.name,
+                GameObjectName = current.Name,
                 ObjectKey = link.ObjectKey,
                 ObjectId = link.CachedObjectId,
                 Scene = GrimoireGameEngineSync.GetSceneName(link.gameObject),
-                Position = t.position,
-                Euler = t.eulerAngles,
-                Scale = t.localScale,
-                EngineName = link.gameObject.name,
+                Position = current.Position,
+                Euler = current.Euler,
+                Scale = current.Scale,
+                EngineName = current.Name,
                 LastPosition = baseline.Position,
                 LastEuler = baseline.Euler,
                 LastScale = baseline.Scale,
                 LastName = baseline.Name,
-                PositionDirty = link.SyncPosition && !Approximately(t.position, baseline.Position),
-                RotationDirty = link.SyncRotation && !ApproximatelyEuler(t.eulerAngles, baseline.Euler),
-                ScaleDirty = link.SyncScale && !Approximately(t.localScale, baseline.Scale),
+                PositionDirty = link.SyncPosition && !Approximately(current.Position, baseline.Position),
+                RotationDirty = link.SyncRotation && !ApproximatelyEuler(current.Euler, baseline.Euler),
+                ScaleDirty = link.SyncScale && !Approximately(current.Scale, baseline.Scale),
                 IdNameDirty = link.SyncIdName &&
-                              !string.Equals(link.gameObject.name, baseline.Name, StringComparison.Ordinal),
+                              !string.Equals(current.Name, baseline.Name, StringComparison.Ordinal),
             };
 
             return change;
         }
 
-        private static Snapshot Capture(GrimoireObjectLink link, bool hasSyncedBaseline)
+        private static Snapshot Capture(GrimoireObjectLink link)
         {
             var t = link.transform;
             return new Snapshot
@@ -272,7 +276,6 @@ namespace Grimoire.PluginV2.Editor
                 Euler = t.eulerAngles,
                 Scale = t.localScale,
                 Name = link.gameObject.name,
-                HasSyncedBaseline = hasSyncedBaseline,
             };
         }
 
