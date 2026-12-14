@@ -844,7 +844,7 @@ namespace Grimoire.PluginV2.Editor
             for (var i = 0; i < fields.Count; i++)
             {
                 var field = fields[i];
-                if (field != null && field.IsReference)
+                if (field != null && field.IsObjectReference)
                 {
                     list.Add(field);
                 }

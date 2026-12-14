@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using Grimoire.PluginV2.Internal;
 using UnityEngine;
@@ -10,7 +11,7 @@ namespace Grimoire.PluginV2
     public sealed class GrimoireObjectLogic
     {
         public int version;
-        public bool IsSupported => version >= 1 && version <= 3;
+        public bool IsSupported => version >= 1 && version <= 4;
         public Function[] functions;
 
         [Serializable] public sealed class Function
@@ -195,19 +196,46 @@ namespace Grimoire.PluginV2
                     if (set.left.kind != "field" && set.left.kind != "objectField")
                         throw new InvalidOperationException("Assignment requires a field.");
                     var field = Field(set.left, out _);
-                    if ((set.op == "subtract" || set.op == "append") && !(field.Multiple &&
-                        (field.FieldType == "glossaryItem" || field.FieldType == "objectList")))
+                    if ((set.op == "subtract" || set.op == "append") && !IsObjectList(field))
                         throw new InvalidOperationException($"{set.op} requires an object list on '{field.DisplayLabel}'.");
                 }
+                ReadAssignmentValue(set);
+            }
+
+            private static bool IsObjectList(GrimoireCachedField field) =>
+                field.Multiple && (field.FieldType == "glossaryItem" || field.FieldType == "objectList");
+
+            private static bool InvalidReference(string id) =>
+                string.IsNullOrWhiteSpace(id) || id.Contains(',') || id.Contains('\r') || id.Contains('\n');
+
+            private object ReadAssignmentValue(Expression set)
+            {
+                if (set.op != "append" && set.op != "subtract") return Read(set.right);
+
+                if (_snapshot.Logic.version >= 4 && (set.right.kind == "field" || set.right.kind == "objectField"))
+                {
+                    var source = Field(set.right, out _);
+                    if (IsObjectList(source))
+                    {
+                        // Snapshot the source before writing, including for inventory -= inventory.
+                        var ids = source.ReferencedIds();
+                        if (ids.Exists(InvalidReference))
+                            throw new InvalidOperationException($"Invalid object reference in '{source.DisplayLabel}'.");
+                        return ids;
+                    }
+                    if (source.FieldType != "glossaryItem")
+                        throw new InvalidOperationException($"'{source.DisplayLabel}' must contain object references.");
+                }
+
                 var value = Read(set.right);
-                if (set.op == "append" && (!(value is string id) || string.IsNullOrWhiteSpace(id) ||
-                    id.IndexOfAny(new[] { ',', '\r', '\n' }) >= 0))
-                    throw new InvalidOperationException("Append requires one object reference.");
+                if (value is string id && !InvalidReference(id)) return new List<string> { id };
+                if (set.op == "subtract") return new List<string>();
+                throw new InvalidOperationException("Append requires one object reference.");
             }
 
             private void Set(Expression set)
             {
-                var value = Read(set.right);
+                var value = ReadAssignmentValue(set);
                 if (set.left.kind == "variable" && set.op == "equal")
                 {
                     if (!GrimoireVariables.TryGetElement(set.left.value, out _))
@@ -223,17 +251,10 @@ namespace Grimoire.PluginV2
                     case "equal": break;
                     case "add": value = AddToField(field, value); break;
                     case "append":
-                        var entries = field.ReferencedIds();
-                        var incoming = (string)value;
-                        if (entries.Exists(entry => SameObject(entry, incoming))) return;
-                        entries.Add(incoming);
-                        value = entries;
-                        break;
                     case "subtract":
-                        if (!(value is string id) || string.IsNullOrWhiteSpace(id)) return;
-                        var ids = field.ReferencedIds();
-                        if (ids.RemoveAll(entry => SameObject(entry, id)) == 0) return;
-                        value = ids;
+                        var entries = field.ReferencedIds();
+                        if (!UpdateReferences(entries, (List<string>)value, set.op)) return;
+                        value = entries;
                         break;
                     default: throw new InvalidOperationException($"Unsupported assignment '{set.op}'.");
                 }
@@ -241,13 +262,26 @@ namespace Grimoire.PluginV2
                     throw new InvalidOperationException($"Unavailable assignment target '{set.left.value}'.");
             }
 
-            private static bool SameObject(string entry, string id)
+            private static bool UpdateReferences(List<string> entries, List<string> incoming, string op)
             {
-                if (string.Equals(entry, id, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!GrimoireObjectCache.TryGet(entry, out var item)) return false;
-                return item.MatchesIdOrKey(id) || (GrimoireObjectCache.TryGet(id, out var other) &&
-                    item.MatchesIdOrKey(other.ObjectId));
+                if (incoming.Count == 0) return false;
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (op == "subtract")
+                {
+                    foreach (var id in incoming) ids.Add(ObjectIdentity(id));
+                    return entries.RemoveAll(entry => ids.Contains(ObjectIdentity(entry))) > 0;
+                }
+
+                var previousCount = entries.Count;
+                foreach (var entry in entries) ids.Add(ObjectIdentity(entry));
+                foreach (var id in incoming)
+                    if (ids.Add(ObjectIdentity(id))) entries.Add(id);
+                return entries.Count != previousCount;
             }
+
+            private static string ObjectIdentity(string id) =>
+                GrimoireObjectCache.TryGet(id, out var item) && !string.IsNullOrEmpty(item.ObjectId)
+                    ? item.ObjectId : id;
 
             private static double AddToField(GrimoireCachedField field, object amount)
             {
