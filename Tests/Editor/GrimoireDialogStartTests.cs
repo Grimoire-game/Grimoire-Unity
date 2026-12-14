@@ -183,6 +183,113 @@ namespace Grimoire.PluginV2.Tests
                 GrimoireDialogStartCode.ForNode("part\"two\\end"));
         }
 
+        [UnityTest]
+        public System.Collections.IEnumerator SharedGiveItemTransfersTheCurrentInventoryAfterDialogCompletion()
+        {
+            yield return new EnterPlayMode();
+            _asset = ScriptableObject.CreateInstance<GrimoireDialogAsset>();
+            _asset.SetImportedData("pickup", "pickup", "Pickup", "", "game", "", "none", "first",
+                new List<GrimoireDialogVariable>(), new List<GrimoireDialogNode>
+                {
+                    new GrimoireDialogNode { identifier = "first", text = "A basket of food." }
+                });
+            _gameObject = new GameObject("Table");
+            var player = _gameObject.AddComponent<GrimoireDialogPlayer>();
+            var table = _gameObject.AddComponent<GrimoireObjectLink>();
+            table.DataSource = GrimoireObjectLinkSource.ConnectedSnapshot;
+            var snapshot = new GrimoireObjectSnapshot { ObjectId = "table" };
+            var inventory = new GrimoireCachedField
+                { FieldId = "inventory", FieldType = "glossaryItem", Multiple = true };
+            inventory.References.Add(new GrimoireObjectRef { Id = "basket" });
+            snapshot.Fields.Add(inventory);
+            snapshot.Fields.Add(new GrimoireCachedField { FieldId = "dialogue", FieldType = "dialog", Value = "pickup" });
+            snapshot.Fields.Add(new GrimoireCachedField { FieldId = "givesItem", Kind = "boolean", Value = "true" });
+            snapshot.LogicDialogs.Add(_asset);
+            snapshot.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+              ""version"":4,""functions"":[{""name"":""OnInteract"",""steps"":[
+                {""depth"":0,""dialogs"":[{""field"":""dialogue""}]},
+                {""depth"":1,""conditions"":[{""terms"":[{
+                  ""left"":{""kind"":""field"",""value"":""givesItem""},""op"":""equal"",
+                  ""right"":{""kind"":""boolean"",""value"":""true""}}]}],
+                 ""sets"":[
+                  {""left"":{""kind"":""objectField"",""objectId"":""red"",""value"":""items""},
+                   ""op"":""append"",""right"":{""kind"":""field"",""value"":""inventory""}},
+                  {""left"":{""kind"":""field"",""value"":""inventory""},
+                   ""op"":""subtract"",""right"":{""kind"":""field"",""value"":""inventory""}}]}]}]}");
+            table.ReplaceSnapshot(snapshot);
+            var redObject = new GameObject("Red");
+            redObject.transform.SetParent(_gameObject.transform);
+            var red = redObject.AddComponent<GrimoireObjectLink>();
+            red.DataSource = GrimoireObjectLinkSource.ConnectedSnapshot;
+            var redSnapshot = new GrimoireObjectSnapshot { ObjectId = "red" };
+            var items = new GrimoireCachedField { FieldId = "items", FieldType = "objectList", Multiple = true };
+            redSnapshot.Fields.Add(items);
+            red.ReplaceSnapshot(redSnapshot);
+            GrimoireObjectCache.Register(new GrimoireObjectSnapshot { ObjectId = "basket", ObjectKey = "items/basket" });
+
+            Assert.IsTrue(table.TriggerFunction("OnInteract"));
+            Assert.AreSame(_asset, player.CurrentDialog);
+            player.Stop();
+            CollectionAssert.AreEqual(new[] { "basket" }, inventory.ReferencedIds());
+            Assert.IsEmpty(items.ReferencedIds());
+
+            table.OnInteract();
+            player.Next();
+            CollectionAssert.AreEqual(new[] { "basket" }, items.ReferencedIds());
+            Assert.IsEmpty(inventory.ReferencedIds());
+
+            table.OnInteract();
+            table.SetFieldValue("inventory", "apple,items/basket,apple,map");
+            player.Next();
+            CollectionAssert.AreEqual(new[] { "basket", "apple", "map" }, items.ReferencedIds());
+            Assert.IsEmpty(inventory.ReferencedIds());
+            Assert.IsEmpty(inventory.Values);
+            Assert.IsEmpty(inventory.References);
+
+            table.ClearRuntimeChanges();
+            red.ClearRuntimeChanges();
+            table.OnInteract();
+            player.Next();
+            Assert.IsFalse(table.HasRuntimeChanges);
+            Assert.IsFalse(red.HasRuntimeChanges);
+            yield return new ExitPlayMode();
+        }
+
+        [Test]
+        public void SubtractListRemovesOnlyMatchingItemsAndValidatesSourcesBeforeWriting()
+        {
+            _gameObject = new GameObject("Inventory");
+            var link = _gameObject.AddComponent<GrimoireObjectLink>();
+            link.DataSource = GrimoireObjectLinkSource.ConnectedSnapshot;
+            var data = new GrimoireObjectSnapshot { ObjectId = "inventory-owner" };
+            var items = new GrimoireCachedField { FieldId = "items", FieldType = "glossaryItem",
+                Multiple = true, Value = "key,apple,map,apple,coin" };
+            data.Fields.Add(items);
+            data.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+              ""version"":4,""functions"":[{""name"":""Remove"",""steps"":[{""sets"":[
+                {""left"":{""kind"":""field"",""value"":""items""},""op"":""append"",
+                 ""right"":{""kind"":""string"",""value"":""ticket""}},
+                {""left"":{""kind"":""field"",""value"":""items""},""op"":""subtract"",
+                 ""right"":{""kind"":""objectField"",""objectId"":""other"",""value"":""remove""}}]}]}]}");
+            link.ReplaceSnapshot(data);
+            var other = new GrimoireObjectSnapshot { ObjectId = "other" };
+            var remove = new GrimoireCachedField { FieldId = "remove", FieldType = "text",
+                Multiple = true, Value = "apple,coin,missing" };
+            other.Fields.Add(remove);
+            GrimoireObjectCache.Register(other);
+            try
+            {
+                LogAssert.Expect(LogType.Warning, "[Grimoire Logic] .Remove: 'remove' must contain object references.");
+                Assert.IsFalse(link.TriggerFunction("Remove"));
+                Assert.IsFalse(link.HasRuntimeChanges);
+                remove.FieldType = "objectList";
+                Assert.IsTrue(link.TriggerFunction("Remove"));
+                CollectionAssert.AreEqual(new[] { "key", "map", "ticket" }, items.ReferencedIds());
+                CollectionAssert.AreEqual(new[] { "apple", "coin", "missing" }, remove.ReferencedIds());
+            }
+            finally { GrimoireObjectCache.Clear(); }
+        }
+
         [Test]
         public void ConnectedFunctionUpdatesAnotherObjectAndRemovesOnlyTheChosenReference()
         {

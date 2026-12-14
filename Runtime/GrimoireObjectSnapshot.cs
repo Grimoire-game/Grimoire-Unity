@@ -81,6 +81,15 @@ namespace Grimoire.PluginV2
 
         public bool HasKey => !string.IsNullOrWhiteSpace(_codeId);
 
+        /// <summary>
+        /// True when this stub can be fetched from the objects API.
+        /// Dialog, document, and variable references carry a different kind and must not.
+        /// An empty kind is kept loadable for snapshots saved before kind was stored.
+        /// </summary>
+        public bool CanLoadAsObject =>
+            string.IsNullOrEmpty(_kind) ||
+            string.Equals(_kind, "object", StringComparison.OrdinalIgnoreCase);
+
         public string DisplayName
         {
             get
@@ -315,6 +324,23 @@ namespace Grimoire.PluginV2
 
         public bool IsReference =>
             string.Equals(_kind, "reference", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>True for fields whose values are other Grimoire objects.</summary>
+        public bool IsObjectReference => IsObjectFieldType(_fieldType);
+
+        public static bool IsObjectFieldType(string fieldType)
+        {
+            switch (fieldType)
+            {
+                case "glossaryItem":
+                case "object":
+                case "objectList":
+                case "objects":
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         /// <summary>
         /// True for <c>types</c> / <c>typesList</c> fields, which hold Grimoire variable
@@ -832,7 +858,7 @@ namespace Grimoire.PluginV2
                     }
 
                     if (objectOnly &&
-                        !IsObjectReferenceField(field.FieldType) &&
+                        !GrimoireCachedField.IsObjectFieldType(field.FieldType) &&
                         !string.Equals(reference.Kind, "object", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
@@ -849,18 +875,5 @@ namespace Grimoire.PluginV2
             return result;
         }
 
-        private static bool IsObjectReferenceField(string fieldType)
-        {
-            switch (fieldType)
-            {
-                case "glossaryItem":
-                case "object":
-                case "objectList":
-                case "objects":
-                    return true;
-                default:
-                    return false;
-            }
-        }
     }
 }

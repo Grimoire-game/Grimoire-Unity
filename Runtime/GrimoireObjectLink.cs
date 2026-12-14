@@ -723,6 +723,11 @@ namespace Grimoire.PluginV2
 
         public async Task<GrimoireObjectSnapshot> GetReferencedObjectAsync(GrimoireObjectRef stub)
         {
+            if (stub != null && !stub.CanLoadAsObject)
+            {
+                return null;
+            }
+
             if (ActiveSource == GrimoireObjectDataSource.VersionDatabase)
             {
                 TryResolve(stub, out var versionSnapshot);
@@ -755,7 +760,13 @@ namespace Grimoire.PluginV2
         /// <summary>Fetch every referenced object on this snapshot (one hop, no recursion).</summary>
         public async Task PrefetchReferencesAsync()
         {
-            var refs = CollectRootReferences();
+            var snapshot = Snapshot;
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            var refs = snapshot.CollectObjectReferences();
             for (var i = 0; i < refs.Count; i++)
             {
                 await GetReferencedObjectAsync(refs[i]);
@@ -786,45 +797,6 @@ namespace Grimoire.PluginV2
             }
 
             return null;
-        }
-
-        private List<GrimoireObjectRef> CollectRootReferences()
-        {
-            var list = new List<GrimoireObjectRef>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var snapshot = Snapshot;
-            if (snapshot?.Fields == null)
-            {
-                return list;
-            }
-
-            for (var f = 0; f < snapshot.Fields.Count; f++)
-            {
-                var field = snapshot.Fields[f];
-                if (field?.References == null)
-                {
-                    continue;
-                }
-
-                for (var r = 0; r < field.References.Count; r++)
-                {
-                    var stub = field.References[r];
-                    if (stub == null || (!stub.HasId && !stub.HasKey))
-                    {
-                        continue;
-                    }
-
-                    var key = stub.HasId ? stub.Id : stub.CodeId;
-                    if (!seen.Add(key))
-                    {
-                        continue;
-                    }
-
-                    list.Add(stub);
-                }
-            }
-
-            return list;
         }
 
         private void PruneNestedSnapshots()

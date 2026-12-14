@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Grimoire.PluginV2;
 using NUnit.Framework;
 using UnityEngine;
@@ -51,6 +52,7 @@ namespace Grimoire.PluginV2.Tests
             UnityEngine.Object.DestroyImmediate(_settings);
             GrimoireObjectSources.Settings = null;
             GrimoireVersionObjectAdapter.ResetForTests();
+            GrimoireObjectCache.Loader = null;
             GrimoireObjectCache.Clear();
         }
 
@@ -142,6 +144,44 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [Test]
+        public async Task PrefetchLoadsObjectReferencesAndSkipsDialogs()
+        {
+            var requested = new List<string>();
+            GrimoireObjectCache.Loader = new RecordingLoader(requested);
+            _link.ApiSnapshot.Fields.Add(new GrimoireCachedField
+            {
+                FieldId = "dialogue",
+                FieldType = "dialog",
+                Kind = "reference",
+                References =
+                {
+                    new GrimoireObjectRef
+                    {
+                        Id = "dialog-1",
+                        Name = "bookcase Dialog",
+                        Kind = "dialog",
+                    },
+                },
+            });
+            _link.ApiSnapshot.Fields.Add(new GrimoireCachedField
+            {
+                FieldId = "inventory",
+                FieldType = "glossaryItem",
+                Kind = "reference",
+                References =
+                {
+                    new GrimoireObjectRef { Id = "item-1", Name = "Book", Kind = "object" },
+                },
+            });
+
+            await _link.PrefetchReferencesAsync();
+
+            CollectionAssert.AreEqual(new[] { "item-1" }, requested);
+            Assert.IsNull(await _link.GetReferencedObjectAsync(
+                _link.ApiSnapshot.Fields[1].References[0]));
+        }
+
+        [Test]
         public void MissingVersionKeyDoesNotSilentlyUseApiSnapshot()
         {
             _link.DataSource = GrimoireObjectLinkSource.VersionDatabase;
@@ -176,6 +216,22 @@ namespace Grimoire.PluginV2.Tests
                 Assert.AreEqual("OnOpen", observed);
             }
             finally { GrimoireObjectLink.FunctionTriggered -= handler; }
+        }
+
+        private sealed class RecordingLoader : IGrimoireObjectLoader
+        {
+            private readonly List<string> _requested;
+
+            public RecordingLoader(List<string> requested)
+            {
+                _requested = requested;
+            }
+
+            public Task<GrimoireObjectSnapshot> LoadAsync(string objectId, string objectKey)
+            {
+                _requested.Add(objectId);
+                return Task.FromResult(new GrimoireObjectSnapshot { ObjectId = objectId, Name = objectKey });
+            }
         }
 
         private sealed class FakeItem

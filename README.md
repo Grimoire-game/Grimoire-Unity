@@ -138,8 +138,13 @@ use its previous name.
 Enable **Custom handlers only** on a link if its existing `FunctionTriggered`
 subscriber already implements the same actions. Synced functions support scalar
 assignments to receiver fields and variable elements, numeric Add on receiver fields,
-comparisons, and linked sections. The Console identifies a function that uses an
+object list Add and Subtract, comparisons, and linked sections. The Console identifies a function that uses an
 unsupported operation.
+
+In Connected Snapshot, a shared `GiveItem` section can use **Red → items → Add → Self → inventory**
+followed by **Self → inventory → Subtract → Self → inventory**. Logic version 4
+adds each missing item in order, then clears the source. An empty list has no effect.
+Refresh the Object Link after updating the API and plugin to replace older compiled logic.
 
 ### Play the bed's dialog and count the interaction
 
