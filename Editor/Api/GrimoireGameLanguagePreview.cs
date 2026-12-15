@@ -48,8 +48,9 @@ namespace Grimoire.PluginV2.Editor
 
         public static string DisplayText(string stringId, string sourceText)
         {
-            if (!IsLoaded || !_catalog.TryResolve(stringId, out var resource))
-                return sourceText ?? "";
+            if (!IsLoaded || string.IsNullOrEmpty(stringId))
+                return GrimoireLocalization.FormatLineBreaks(sourceText);
+            _catalog.TryResolve(stringId, out var resource);
             return GrimoireTranslationCatalog.DisplayText(resource, GrimoireSettings.Locale, sourceText);
         }
 
@@ -119,7 +120,8 @@ namespace Grimoire.PluginV2.Editor
                 var key = !string.IsNullOrEmpty(link.TextCode) ? link.TextCode : link.CachedStringId;
                 if (_catalog.TryResolve(key, out var resource) ||
                     _catalog.TryResolve(link.CachedStringId, out resource))
-                    GrimoireTextLinkStore.ApplyFromResource(link, resource, preserveLocalEdits: true);
+                    GrimoireTextLinkStore.ApplyFromResource(link, resource, preserveLocalEdits: true,
+                        sourceLanguage: _catalog.SourceLanguage);
                 else
                     errors.Add($"string '{key}'");
             }

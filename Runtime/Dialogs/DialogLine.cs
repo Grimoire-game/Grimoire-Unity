@@ -71,7 +71,7 @@ namespace Grimoire.PluginV2
 
         /// <summary>
         /// Language code used to pick <see cref="Text"/>. Empty means the source language.
-        /// Lines without that translation still show the source text.
+        /// Missing translations display <c>-no translation yet-</c>.
         /// </summary>
         public string Language { get; }
 

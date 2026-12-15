@@ -11,6 +11,7 @@ namespace Grimoire.PluginV2
         [SerializeField] private string _code = "";
         [SerializeField] private string _shortCode = "";
         [SerializeField] private string _sourceText = "";
+        [SerializeField] private string _sourceLanguage = "";
         [SerializeField] private List<GrimoireLocalizedText> _translations = new List<GrimoireLocalizedText>();
 
         public string Id => _id;
@@ -20,17 +21,22 @@ namespace Grimoire.PluginV2
         public IReadOnlyList<GrimoireLocalizedText> Translations => _translations;
 
         internal GrimoireStringEntry(string id, string code, string shortCode, string sourceText,
-            List<GrimoireLocalizedText> translations)
+            List<GrimoireLocalizedText> translations, string sourceLanguage = "")
         {
             _id = id ?? "";
             _code = code ?? "";
             _shortCode = shortCode ?? "";
             _sourceText = sourceText ?? "";
+            _sourceLanguage = sourceLanguage ?? "";
             _translations = translations ?? new List<GrimoireLocalizedText>();
         }
 
-        public string GetText(string languageCode = null) =>
-            GrimoireLocalization.Resolve(_sourceText, _translations, languageCode);
+        public string GetText(string languageCode = null)
+        {
+            var language = GrimoireLocalization.ResolveLanguage(languageCode);
+            var translation = GrimoireLocalization.FindTranslation(_translations, language);
+            return GrimoireLocalization.DisplayText(_sourceText, translation, language, _sourceLanguage);
+        }
     }
 
     /// <summary>Strings downloaded from the selected game for use in Unity builds.</summary>

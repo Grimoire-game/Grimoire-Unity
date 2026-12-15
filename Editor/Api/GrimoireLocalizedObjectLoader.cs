@@ -1,14 +1,33 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Grimoire.PluginV2.Editor
 {
     /// <summary>Downloads a source Object View plus every configured locale.</summary>
-    internal static class GrimoireLocalizedObjectLoader
+    internal sealed class GrimoireLocalizedObjectLoader
     {
+        private const int MaxConcurrentViews = 3;
+        private readonly string _gameId;
+        private readonly GrimoireTranslationCatalog _catalog;
+        private readonly Action<string> _progress;
+        private readonly IReadOnlyDictionary<string, GrimoireDialogAsset> _syncedDialogs;
+        private readonly SemaphoreSlim _viewSlots = new SemaphoreSlim(MaxConcurrentViews);
+        private readonly Task<ApiResult<string[]>> _locales;
+
+        private GrimoireLocalizedObjectLoader(string gameId, GrimoireTranslationCatalog catalog,
+            Action<string> progress, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs)
+        {
+            _gameId = gameId;
+            _catalog = catalog;
+            _progress = progress;
+            _syncedDialogs = syncedDialogs;
+            _locales = LoadLocalesAsync(gameId, catalog);
+        }
+
         internal sealed class LoadedObject
         {
             public ObjectViewDocument Source;
@@ -21,36 +40,59 @@ namespace Grimoire.PluginV2.Editor
         internal static Task<ApiResult<LoadedObject>> LoadForLinkAsync(
             string gameId, string objectId, GrimoireTranslationCatalog catalog = null,
             Action<string> progress = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null) =>
-            LoadWithTargetsAsync(objectId, (id, includeLogic) =>
-                LoadAsync(gameId, id, catalog, progress, includeLogic, syncedDialogs));
+            LoadWithTargetsAsync(objectId,
+                new GrimoireLocalizedObjectLoader(gameId, catalog, progress, syncedDialogs).LoadObjectAsync);
 
         internal static async Task<ApiResult<LoadedObject>> LoadWithTargetsAsync(
             string objectId, Func<string, bool, Task<ApiResult<LoadedObject>>> load)
         {
             var root = await load(objectId, true);
             if (!root.Success) return root;
-            foreach (var id in root.Data.Snapshot.LogicObjectIds())
+            var ids = root.Data.Snapshot.LogicObjectIds()
+                .Where(id => !Application.isPlaying || !GrimoireObjectCache.TryGet(id, out _)).ToArray();
+            for (var start = 0; start < ids.Length; start += MaxConcurrentViews)
             {
-                if (Application.isPlaying && GrimoireObjectCache.TryGet(id, out _)) continue;
-                // Only fields are needed here. Do not follow the target's own functions back to the receiver.
-                var target = await load(id, false);
-                if (!target.Success)
-                    return ApiResult<LoadedObject>.Fail($"Logic target '{id}': {target.Error}", target.Code, target.HttpStatus);
-                root.Data.LogicTargets.Add(target.Data.Snapshot);
+                var batch = ids.Skip(start).Take(MaxConcurrentViews);
+                var targets = await Task.WhenAll(batch.Select(id => load(id, false)));
+                for (var i = 0; i < targets.Length; i++)
+                {
+                    var target = targets[i];
+                    if (!target.Success)
+                        return ApiResult<LoadedObject>.Fail($"Logic target '{ids[start + i]}': {target.Error}", target.Code, target.HttpStatus);
+                    root.Data.LogicTargets.Add(target.Data.Snapshot);
+                }
             }
             return root;
         }
 
-        public static async Task<ApiResult<LoadedObject>> LoadAsync(
+        public static Task<ApiResult<LoadedObject>> LoadAsync(
             string gameId,
             string objectId,
             GrimoireTranslationCatalog catalog = null,
             Action<string> progress = null,
             bool includeLogic = false,
-            IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null)
+            IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null) =>
+            new GrimoireLocalizedObjectLoader(gameId, catalog, progress, syncedDialogs).LoadObjectAsync(objectId, includeLogic);
+
+        private async Task<ApiResult<ObjectViewDocument>> DownloadViewAsync(string objectId, string locale, bool includeLogic)
         {
-            progress?.Invoke("Downloading object source...");
-            var source = await GrimoireApiClient.GetObjectViewAsync(gameId, objectId, includeLogic: includeLogic);
+            await _viewSlots.WaitAsync();
+            try
+            {
+                return await GrimoireApiClient.GetObjectViewAsync(_gameId, objectId, locale, includeLogic);
+            }
+            finally
+            {
+                _viewSlots.Release();
+            }
+        }
+
+        private async Task<ApiResult<LoadedObject>> LoadObjectAsync(string objectId, bool includeLogic)
+        {
+            _progress?.Invoke("Downloading object source...");
+            var sourceTask = DownloadViewAsync(objectId, null, includeLogic);
+            await Task.WhenAll(sourceTask, _locales);
+            var source = await sourceTask;
             if (!source.Success)
             {
                 return ApiResult<LoadedObject>.Fail(
@@ -60,44 +102,18 @@ namespace Grimoire.PluginV2.Editor
                 !string.Equals(source.Data.@object.id, objectId, StringComparison.OrdinalIgnoreCase))
                 return ApiResult<LoadedObject>.Fail("The server returned an unexpected object.", "malformed_response");
 
-            IReadOnlyList<string> languages;
-            string sourceLanguage;
-            if (catalog != null)
-            {
-                languages = catalog.Languages;
-                sourceLanguage = catalog.SourceLanguage;
-            }
-            else
-            {
-                var games = await GrimoireApiClient.ListGamesAsync(gameId: gameId);
-                if (!games.Success)
-                {
-                    return ApiResult<LoadedObject>.Fail(
-                        games.Error, games.Code, games.HttpStatus);
-                }
-
-                var entry = FindGame(games.Data, gameId);
-                if (entry == null)
-                {
-                    return ApiResult<LoadedObject>.Fail(
-                        "The selected game is no longer available.", "game_not_found");
-                }
-
-                sourceLanguage = entry.default_language?.Trim() ?? "";
-                languages = UniqueLanguages(entry.languages, sourceLanguage);
-            }
+            var locales = await _locales;
+            if (!locales.Success)
+                return ApiResult<LoadedObject>.Fail(locales.Error, locales.Code, locales.HttpStatus);
 
             var snapshot = GrimoireObjectSnapshotMapper.FromDocument(source.Data);
             if (includeLogic) snapshot.SyncedSourceRevision = source.Data?.@object?.updated_at;
-            var locales = languages.Where(language => !string.IsNullOrWhiteSpace(language) &&
-                !string.Equals(language, sourceLanguage, StringComparison.OrdinalIgnoreCase)).ToArray();
-            const int maxConcurrentLocales = 3;
-            for (var start = 0; start < locales.Length; start += maxConcurrentLocales)
+            for (var start = 0; start < locales.Data.Length; start += MaxConcurrentViews)
             {
-                var batch = locales.Skip(start).Take(maxConcurrentLocales).ToArray();
-                progress?.Invoke($"Downloading object ({string.Join(", ", batch)})...");
+                var batch = locales.Data.Skip(start).Take(MaxConcurrentViews).ToArray();
+                _progress?.Invoke($"Downloading object ({string.Join(", ", batch)})...");
                 var results = await Task.WhenAll(batch.Select(language =>
-                    GrimoireApiClient.GetObjectViewAsync(gameId, objectId, language)));
+                    DownloadViewAsync(objectId, language, false)));
                 for (var i = 0; i < results.Length; i++)
                 {
                     var localized = results[i];
@@ -113,7 +129,7 @@ namespace Grimoire.PluginV2.Editor
             if (includeLogic && snapshot.Logic?.IsSupported == true)
             {
                 var dependencies = await GrimoireLogicDependencies.LoadAsync(
-                    gameId, snapshot, catalog, progress, syncedDialogs);
+                    _gameId, snapshot, _catalog, _progress, _syncedDialogs);
                 if (!dependencies.Success)
                     return ApiResult<LoadedObject>.Fail(dependencies.Error, dependencies.Code, dependencies.HttpStatus);
             }
@@ -125,44 +141,24 @@ namespace Grimoire.PluginV2.Editor
             });
         }
 
-        private static GameDirectoryEntry FindGame(GameDirectoryEntry[] games, string gameId)
+        private static async Task<ApiResult<string[]>> LoadLocalesAsync(string gameId, GrimoireTranslationCatalog catalog)
         {
-            foreach (var game in games ?? Array.Empty<GameDirectoryEntry>())
+            var languages = catalog?.Languages;
+            var sourceLanguage = catalog?.SourceLanguage;
+            if (catalog == null)
             {
-                if (game != null && string.Equals(game.id, gameId, StringComparison.Ordinal))
-                {
-                    return game;
-                }
+                var games = await GrimoireApiClient.ListGamesAsync(gameId: gameId);
+                if (!games.Success)
+                    return ApiResult<string[]>.Fail(games.Error, games.Code, games.HttpStatus);
+                var game = games.Data?.FirstOrDefault(entry => entry != null && entry.id == gameId);
+                if (game == null)
+                    return ApiResult<string[]>.Fail("The selected game is no longer available.", "game_not_found");
+                languages = game.languages;
+                sourceLanguage = game.default_language?.Trim();
             }
-
-            return null;
-        }
-
-        private static IReadOnlyList<string> UniqueLanguages(
-            string[] languages,
-            string sourceLanguage)
-        {
-            var result = new List<string>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            Add(sourceLanguage);
-            if (languages != null)
-            {
-                foreach (var language in languages)
-                {
-                    Add(language);
-                }
-            }
-
-            return result;
-
-            void Add(string language)
-            {
-                var code = language?.Trim();
-                if (!string.IsNullOrEmpty(code) && seen.Add(code))
-                {
-                    result.Add(code);
-                }
-            }
+            return ApiResult<string[]>.Ok((languages ?? Array.Empty<string>()).Select(language => language?.Trim())
+                .Where(code => !string.IsNullOrEmpty(code) && !string.Equals(code, sourceLanguage, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         }
     }
 }

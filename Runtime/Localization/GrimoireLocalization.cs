@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using UnityEngine;
 
 namespace Grimoire.PluginV2
@@ -11,6 +12,13 @@ namespace Grimoire.PluginV2
     /// </summary>
     public static class GrimoireLocalization
     {
+        internal const string MissingTranslation = "-no translation yet-";
+        private const string BreakTagPattern = @"<br\s*/?>";
+        private const RegexOptions TagOptions = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        private static readonly Regex BreakTag = new Regex(BreakTagPattern, TagOptions);
+        private static readonly Regex TrailingBreakTags = new Regex(
+            "(?:" + BreakTagPattern + @"\s*)+\z", TagOptions | RegexOptions.RightToLeft);
+
         private static string _runtimeLanguage = "";
 
         public static event Action LanguageChanged;
@@ -63,7 +71,11 @@ namespace Grimoire.PluginV2
             IReadOnlyList<GrimoireLocalizedText> translations,
             string languageCode = null)
         {
-            var language = ResolveLanguage(languageCode);
+            return FindTranslation(translations, ResolveLanguage(languageCode)) ?? sourceText ?? "";
+        }
+
+        internal static string FindTranslation(IReadOnlyList<GrimoireLocalizedText> translations, string language)
+        {
             if (!string.IsNullOrEmpty(language) && translations != null)
             {
                 for (var i = 0; i < translations.Count; i++)
@@ -78,7 +90,23 @@ namespace Grimoire.PluginV2
                 }
             }
 
-            return sourceText ?? "";
+            return null;
+        }
+
+        internal static string DisplayText(string source, string translation, string language, string sourceLanguage)
+        {
+            var useSource = string.IsNullOrWhiteSpace(language) ||
+                string.Equals(language, sourceLanguage, StringComparison.OrdinalIgnoreCase);
+            var text = FormatLineBreaks(useSource ? source : translation);
+            return !useSource && string.IsNullOrWhiteSpace(text) ? MissingTranslation : text;
+        }
+
+        internal static string FormatLineBreaks(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf("<br", StringComparison.OrdinalIgnoreCase) < 0)
+                return text ?? "";
+
+            return BreakTag.Replace(TrailingBreakTags.Replace(text, ""), "\n");
         }
 
         private static string Normalize(string languageCode) =>

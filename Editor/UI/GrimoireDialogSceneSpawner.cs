@@ -239,17 +239,11 @@ namespace Grimoire.PluginV2.Editor
                 return;
             }
 
-            var eventSystem = new GameObject("EventSystem", typeof(EventSystem));
-            var inputSystemModule = Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
-            if (inputSystemModule != null)
-            {
-                eventSystem.AddComponent(inputSystemModule);
-            }
-            else
-            {
-                eventSystem.AddComponent<StandaloneInputModule>();
-            }
-
+            var inputModule = typeof(StandaloneInputModule);
+#if ENABLE_INPUT_SYSTEM
+            inputModule = Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem") ?? inputModule;
+#endif
+            var eventSystem = new GameObject("EventSystem", typeof(EventSystem), inputModule);
             Undo.RegisterCreatedObjectUndo(eventSystem, "Add EventSystem");
         }
 

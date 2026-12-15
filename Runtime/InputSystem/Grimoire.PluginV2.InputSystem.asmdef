@@ -1,0 +1,12 @@
+{
+    "name": "Grimoire.PluginV2.InputSystem",
+    "references": ["Grimoire.PluginV2.Runtime", "Unity.InputSystem"],
+    "defineConstraints": ["ENABLE_INPUT_SYSTEM", "GRIMOIRE_HAS_INPUT_SYSTEM"],
+    "versionDefines": [
+        {
+            "name": "com.unity.inputsystem",
+            "expression": "",
+            "define": "GRIMOIRE_HAS_INPUT_SYSTEM"
+        }
+    ]
+}

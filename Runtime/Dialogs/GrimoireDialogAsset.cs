@@ -16,6 +16,7 @@ namespace Grimoire.PluginV2
         [SerializeField] private string _displayName = "";
         [SerializeField] [TextArea] private string _description = "";
         [SerializeField] private string _gameId = "";
+        [SerializeField] private string _sourceLanguage = "";
         [SerializeField] private string _updatedAt = "";
         [SerializeField] private string _importedAt = "";
         [SerializeField] private string _speakerMode = "none";
@@ -34,6 +35,7 @@ namespace Grimoire.PluginV2
         public string DisplayName => string.IsNullOrEmpty(_displayName) ? name : _displayName;
         public string Description => _description;
         public string GameId => _gameId;
+        internal string SourceLanguage => _sourceLanguage;
         public string UpdatedAt => _updatedAt;
         public string ImportedAt => _importedAt;
         public string SpeakerMode => _speakerMode;
@@ -127,12 +129,15 @@ namespace Grimoire.PluginV2
             string speakerMode,
             string startingNode,
             List<GrimoireDialogVariable> variables,
-            List<GrimoireDialogNode> nodes)
+            List<GrimoireDialogNode> nodes,
+            string sourceLanguage = null)
         {
             _dialogId = dialogId ?? "";
             _dialogKey = dialogKey ?? "";
             _displayName = displayName ?? "";
             _description = description ?? "";
+            if (sourceLanguage != null || _gameId != gameId)
+                _sourceLanguage = sourceLanguage ?? "";
             _gameId = gameId ?? "";
             _updatedAt = updatedAt ?? "";
             _importedAt = DateTime.UtcNow.ToString("o");

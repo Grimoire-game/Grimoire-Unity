@@ -49,11 +49,11 @@ namespace Grimoire.PluginV2.Editor.Tests
             child.transform.SetParent(root.transform);
             var placeholder = child.AddComponent<GrimoireObjectLink>();
             var view = new GrimoireSceneWorkspaceView(_ => null, _ => null, _ => { },
-                () => { }, () => { });
+                () => { });
             try
             {
                 var host = new VisualElement();
-                view.Build(host);
+                view.Build(host, new GrimoireContentLibraryView());
                 view.Activate();
                 var list = host.Q<ListView>();
 

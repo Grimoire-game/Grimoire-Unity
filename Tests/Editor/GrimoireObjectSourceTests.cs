@@ -164,17 +164,24 @@ namespace Grimoire.PluginV2.Tests
                    ""op"":""equal"",""right"":{""kind"":""objectField"",""objectId"":""objective"",""value"":""complete""}}]}
               ]}]}");
             var calls = new List<string>();
-            var loaded = await GrimoireLocalizedObjectLoader.LoadWithTargetsAsync("door", (id, includeLogic) =>
+            var targetsMayFinish = new TaskCompletionSource<bool>();
+            var loading = GrimoireLocalizedObjectLoader.LoadWithTargetsAsync("door", async (id, includeLogic) =>
             {
                 calls.Add(id);
                 Assert.AreEqual(id == "door", includeLogic, "Only the receiver needs its own functions loaded.");
+                if (includeLogic) return ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Ok(root);
+                await targetsMayFinish.Task;
                 var target = new GrimoireObjectSnapshot { ObjectId = id };
                 target.Fields.Add(new GrimoireCachedField { FieldId = "ready", Kind = "boolean", Value = "true" });
                 target.Fields.Add(new GrimoireCachedField { FieldId = "complete", Kind = "boolean", Value = "false" });
-                return Task.FromResult(ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Ok(
-                    id == "door" ? root : new GrimoireLocalizedObjectLoader.LoadedObject { Snapshot = target }));
+                return ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Ok(
+                    new GrimoireLocalizedObjectLoader.LoadedObject { Snapshot = target });
             });
-            CollectionAssert.AreEquivalent(new[] { "door", "red", "quest", "objective" }, calls);
+            var started = calls.ToArray();
+            targetsMayFinish.SetResult(true);
+            var loaded = await loading;
+            CollectionAssert.AreEquivalent(new[] { "door", "red", "quest", "objective" }, started,
+                "Independent targets should start before the first target finishes.");
             GrimoireLinkedFieldStore.ApplyLoadedObject(_link, loaded.Data, preserveLocalEdits: true, clone: true);
             Assert.AreEqual(3, _link.NestedSnapshots.Count);
 

@@ -38,10 +38,21 @@ namespace Grimoire.PluginV2.Editor
                 }
             }
 
-            if (usesVariables && syncedDialogs == null)
+            // Each dialog import also needs variables and translations. Share those reads across this link.
+            var shareDialogData = syncedDialogs == null && ids.Count > 0 && (usesVariables || ids.Count > 1);
+            if (shareDialogData && catalog == null)
+            {
+                var translations = await GrimoireTranslationCatalog.LoadAsync(gameId, progress);
+                if (translations.Success) catalog = translations.Data;
+            }
+
+            var variablesSynced = false;
+            if (syncedDialogs == null && (usesVariables || shareDialogData))
             {
                 var variables = await GrimoireVariableSync.SyncAsync(gameId, progress, catalog);
-                if (!variables.Success) return ApiResult<bool>.Fail(variables.Error, variables.Code, variables.HttpStatus);
+                variablesSynced = variables.Success;
+                if (usesVariables && !variables.Success)
+                    return ApiResult<bool>.Fail(variables.Error, variables.Code, variables.HttpStatus);
             }
 
             foreach (var id in ids)
@@ -49,7 +60,8 @@ namespace Grimoire.PluginV2.Editor
                 GrimoireDialogAsset asset;
                 if (syncedDialogs == null)
                 {
-                    var imported = await GrimoireDialogImporter.ImportAsync(gameId, id, progress, catalog);
+                    var imported = await GrimoireDialogImporter.ImportAsync(gameId, id, progress, catalog,
+                        syncVariables: !variablesSynced);
                     if (!imported.Success)
                         return ApiResult<bool>.Fail($"Logic dialog '{id}': {imported.Error}", imported.Code, imported.HttpStatus);
                     asset = imported.Data;

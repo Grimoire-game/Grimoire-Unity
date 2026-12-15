@@ -3,7 +3,8 @@
     "rootNamespace": "Grimoire.PluginV2.Tests",
     "references": [
         "Grimoire.PluginV2.Runtime",
-        "Grimoire.PluginV2.Editor"
+        "Grimoire.PluginV2.Editor",
+        "UnityEngine.UI"
     ],
     "includePlatforms": [
         "Editor"
