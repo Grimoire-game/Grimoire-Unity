@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Grimoire.PluginV2.Internal;
 using Newtonsoft.Json.Linq;
+using Revision = Grimoire.PluginV2.Editor.GrimoireSyncChanges.Revision;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -19,7 +20,6 @@ namespace Grimoire.PluginV2.Editor
     internal sealed class GrimoireContentLibraryView
     {
         private enum Kind { Object, Dialog, Variable, DialogVariable }
-        internal enum Revision { Untracked, Missing, Unknown, Changed, Current }
 
         private sealed class Item
         {
@@ -316,7 +316,7 @@ namespace Grimoire.PluginV2.Editor
                 _checkUpdates = new Button(ToggleUpdates) { text = _updatesOnly ? "Show all content" : "Check for updates" };
                 _checkUpdates.tooltip = "Show new, changed and unverified items. Translation and dependency changes require a pull.";
                 syncHeading.Add(_checkUpdates);
-                _syncButton = new Button(GrimoireContentSync.PullNow) { text = "Sync everything" };
+                _syncButton = new Button(PullContent);
                 _syncButton.AddToClassList("primary");
                 syncHeading.Add(_syncButton);
                 _syncSection.Add(syncHeading);
@@ -400,8 +400,7 @@ namespace Grimoire.PluginV2.Editor
             }
             if (_syncSection == null) return;
             _checkUpdates.SetEnabled(GrimoireSettings.IsConfigured);
-            _syncButton.SetEnabled(GrimoireContentSync.CanPull);
-            _syncButton.text = GrimoireContentSync.IsRunning ? "Syncing…" : "Sync everything";
+            UpdateSyncButton();
             _syncProgress.style.display = GrimoireContentSync.IsRunning ? DisplayStyle.Flex : DisplayStyle.None;
             _syncProgress.value = GrimoireContentSync.Progress * 100f;
             _syncProgress.title = GrimoireContentSync.Message ?? "Syncing content";
@@ -421,6 +420,35 @@ namespace Grimoire.PluginV2.Editor
         private void OnSyncCompleted()
         {
             if (_active && _root != null) RefreshAll();
+        }
+
+        private bool CanSyncChanges => !_objectsLoading && !_dialogsLoading && !_variablesLoading &&
+            !_foldersLoading && _visible.Count > 0;
+
+        private void UpdateSyncButton()
+        {
+            if (_syncButton == null) return;
+            _syncButton.text = GrimoireContentSync.IsRunning ? "Syncing…" :
+                _updatesOnly ? "Sync changes" : "Sync everything";
+            _syncButton.SetEnabled(GrimoireContentSync.CanPull && (!_updatesOnly || CanSyncChanges));
+        }
+
+        private void PullContent()
+        {
+            if (!_updatesOnly)
+            {
+                GrimoireContentSync.PullNow();
+                return;
+            }
+            if (!CanSyncChanges) return;
+            var changes = new GrimoireSyncChanges();
+            foreach (var item in _visible)
+            {
+                if (item.Variable != null) changes.Variables.Add(item.Variable);
+                else if (item.Dialog != null) changes.Dialogs.Add(item.Dialog);
+                else if (item.Object != null) changes.Objects.Add(item.Object);
+            }
+            GrimoireContentSync.PullChanges(changes);
         }
 
         private void ToggleUpdates()
@@ -763,7 +791,7 @@ namespace Grimoire.PluginV2.Editor
             {
                 var links = linksByTarget["id:" + summary.id].AsEnumerable();
                 if (!string.IsNullOrEmpty(summary.code_id)) links = links.Concat(linksByTarget["key:" + summary.code_id]);
-                var revision = ObjectRevision(summary, links);
+                var revision = GrimoireSyncChanges.ObjectRevision(summary, links);
                 _items.Add(new Item
                 {
                     Id = "object:" + summary.id,
@@ -784,7 +812,7 @@ namespace Grimoire.PluginV2.Editor
                 dialogIds.Add(summary.id);
                 _imported.TryGetValue(summary.id, out var asset);
                 if (asset != null && asset.GameId != gameId) asset = null;
-                var revision = CompareRevision(asset != null, asset?.UpdatedAt, summary.updated_at);
+                var revision = GrimoireSyncChanges.CompareRevision(asset != null, asset?.UpdatedAt, summary.updated_at);
                 _items.Add(new Item
                 {
                     Id = "dialog:" + summary.id,
@@ -845,7 +873,7 @@ namespace Grimoire.PluginV2.Editor
                 foreach (var variable in _variables.GroupBy(item => item.id).Select(group => group.Last()))
                 {
                     var cached = _cachedVariables?.FindVariable(variable.id);
-                    var revision = CompareRevision(cached != null, cached?.UpdatedAt, variable.updated_at);
+                    var revision = GrimoireSyncChanges.CompareRevision(cached != null, cached?.UpdatedAt, variable.updated_at);
                     _items.Add(new Item
                     {
                         Id = "variable:" + variable.id,
@@ -894,29 +922,6 @@ namespace Grimoire.PluginV2.Editor
 
         private static int CategoryOrder(Kind kind) =>
             kind == Kind.Object ? 0 : kind == Kind.Dialog ? 1 : 2;
-
-        internal static Revision CompareRevision(bool present, string local, string remote)
-        {
-            if (!present) return Revision.Missing;
-            if (!DateTimeOffset.TryParse(local, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var saved) ||
-                !DateTimeOffset.TryParse(remote, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var listed))
-                return Revision.Unknown;
-            return saved == listed ? Revision.Current : Revision.Changed;
-        }
-
-        internal static Revision ObjectRevision(ObjectSummary item, IEnumerable<GrimoireObjectLink> links)
-        {
-            var status = Revision.Untracked;
-            foreach (var link in links)
-            {
-                var snapshot = link.ApiSnapshot;
-                var matches = string.Equals(snapshot?.ObjectId, item.id, StringComparison.OrdinalIgnoreCase);
-                var revision = CompareRevision(matches, snapshot?.SyncedSourceRevision, item.updated_at);
-                if (revision == Revision.Missing || revision == Revision.Changed) return revision;
-                if (status != Revision.Unknown) status = revision;
-            }
-            return status;
-        }
 
         private static string RevisionLabel(Revision revision, string fallback)
         {
@@ -1063,6 +1068,7 @@ namespace Grimoire.PluginV2.Editor
             if (!_folders.Contains(_folder)) _folder = AllFolder;
             _visible.Clear();
             _visible.AddRange(_items.Where(Allowed));
+            UpdateSyncButton();
             _suppressSelection = true;
             _resultList.Rebuild();
             var selectedIndex = _visible.FindIndex(item => item.Id == _selectedId);
@@ -1415,7 +1421,7 @@ namespace Grimoire.PluginV2.Editor
                         _bindMessage = "Sign in to the selected workspace and try again.";
                         return;
                     }
-                    var loaded = await GrimoireLocalizedObjectLoader.LoadAsync(gameId, item.Object.id, includeLogic: true);
+                    var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(gameId, item.Object.id);
                     if (!loaded.Success)
                     {
                         _bindMessage = $"Could not load '{item.Name}': {loaded.Error}";
@@ -1469,7 +1475,7 @@ namespace Grimoire.PluginV2.Editor
             if (!sameObject) ClearSceneBinding(link);
             link.ObjectKey = summary.code_id ?? "";
             link.CachedObjectId = summary.id;
-            GrimoireLinkedFieldStore.ApplyFromDocument(link, loaded.Source, sameObject, loaded.Snapshot);
+            GrimoireLinkedFieldStore.ApplyLoadedObject(link, loaded, sameObject);
             PrefabUtility.RecordPrefabInstancePropertyModifications(link);
             GrimoireDialogObjectResolver.InvalidateSceneScan();
             GrimoireObjectCache.NotifyUpdated();

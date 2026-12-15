@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Grimoire.PluginV2;
+using Grimoire.PluginV2.Editor;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -144,6 +145,76 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [Test]
+        public async Task LinkRefreshSavesLogicTargetsForOfflineUseAndPrunesRemovedSteps()
+        {
+            var root = new GrimoireLocalizedObjectLoader.LoadedObject
+            {
+                Source = new ObjectViewDocument { @object = new ObjectSummary { id = "door" } },
+                Snapshot = new GrimoireObjectSnapshot { ObjectId = "door" },
+            };
+            root.Snapshot.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+              ""version"":2,""functions"":[{""name"":""OnInteract"",""steps"":[
+                {""depth"":0},
+                {""depth"":1,""conditions"":[{""terms"":[{
+                  ""left"":{""kind"":""objectField"",""objectId"":""red"",""value"":""ready""},""op"":""equal"",
+                  ""right"":{""kind"":""objectField"",""objectId"":""quest"",""value"":""ready""}}]}],
+                 ""sets"":[{""left"":{""kind"":""objectField"",""objectId"":""objective"",""value"":""complete""},
+                   ""op"":""equal"",""right"":{""kind"":""boolean"",""value"":""true""}},
+                  {""left"":{""kind"":""objectField"",""objectId"":""quest"",""value"":""complete""},
+                   ""op"":""equal"",""right"":{""kind"":""objectField"",""objectId"":""objective"",""value"":""complete""}}]}
+              ]}]}");
+            var calls = new List<string>();
+            var loaded = await GrimoireLocalizedObjectLoader.LoadWithTargetsAsync("door", (id, includeLogic) =>
+            {
+                calls.Add(id);
+                Assert.AreEqual(id == "door", includeLogic, "Only the receiver needs its own functions loaded.");
+                var target = new GrimoireObjectSnapshot { ObjectId = id };
+                target.Fields.Add(new GrimoireCachedField { FieldId = "ready", Kind = "boolean", Value = "true" });
+                target.Fields.Add(new GrimoireCachedField { FieldId = "complete", Kind = "boolean", Value = "false" });
+                return Task.FromResult(ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Ok(
+                    id == "door" ? root : new GrimoireLocalizedObjectLoader.LoadedObject { Snapshot = target }));
+            });
+            CollectionAssert.AreEquivalent(new[] { "door", "red", "quest", "objective" }, calls);
+            GrimoireLinkedFieldStore.ApplyLoadedObject(_link, loaded.Data, preserveLocalEdits: true, clone: true);
+            Assert.AreEqual(3, _link.NestedSnapshots.Count);
+
+            var saved = JsonUtility.ToJson(_link);
+            _link.ClearSnapshot();
+            GrimoireObjectCache.Clear();
+            JsonUtility.FromJsonOverwrite(saved, _link);
+            _link.ReplaceSnapshot(_link.ApiSnapshot);
+            Assert.AreEqual(3, _link.NestedSnapshots.Count);
+            Assert.IsTrue(_link.TriggerFunction("OnInteract"));
+            foreach (var id in new[] { "objective", "quest" })
+            {
+                Assert.IsTrue(GrimoireObjectCache.TryGet(id, out var target));
+                Assert.IsTrue(target.TryGetBool("complete", out var done) && done);
+            }
+            _link.ReplaceSnapshot(new GrimoireObjectSnapshot { ObjectId = "door" });
+            Assert.IsEmpty(_link.NestedSnapshots);
+        }
+
+        [Test]
+        public async Task SingleLinkRefreshReportsAnUnavailableLogicTarget()
+        {
+            var root = new GrimoireLocalizedObjectLoader.LoadedObject
+            {
+                Snapshot = new GrimoireObjectSnapshot { ObjectId = "door" },
+            };
+            root.Snapshot.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+              ""version"":2,""functions"":[{""steps"":[{""sets"":[{
+                ""left"":{""kind"":""objectField"",""objectId"":""objective"",""value"":""complete""},
+                ""op"":""equal"",""right"":{""kind"":""boolean"",""value"":""true""}}]}]}]}");
+            var result = await GrimoireLocalizedObjectLoader.LoadWithTargetsAsync("door", (id, _) =>
+                Task.FromResult(id == "door" ? ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Ok(root) :
+                    ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Fail("Not found", "not_found", 404)));
+            Assert.IsFalse(result.Success);
+            Assert.AreEqual(404, result.HttpStatus);
+            StringAssert.Contains("objective", result.Error);
+            Assert.IsNull(result.Data);
+        }
+
+        [Test]
         public async Task PrefetchLoadsObjectReferencesAndSkipsDialogs()
         {
             var requested = new List<string>();
@@ -174,9 +245,15 @@ namespace Grimoire.PluginV2.Tests
                 },
             });
 
+            _link.ApiSnapshot.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+              ""version"":2,""functions"":[{""steps"":[{""sets"":[
+                {""left"":{""kind"":""objectField"",""objectId"":""objective""},
+                 ""right"":{""kind"":""objectField"",""objectId"":""item-1""}},
+                {""left"":{""kind"":""objectField"",""objectId"":""api-1""},
+                 ""right"":{""kind"":""string"",""value"":""other""}}]}]}]}");
             await _link.PrefetchReferencesAsync();
 
-            CollectionAssert.AreEqual(new[] { "item-1" }, requested);
+            CollectionAssert.AreEqual(new[] { "item-1", "objective" }, requested);
             Assert.IsNull(await _link.GetReferencedObjectAsync(
                 _link.ApiSnapshot.Fields[1].References[0]));
         }

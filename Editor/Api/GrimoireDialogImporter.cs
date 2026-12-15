@@ -69,7 +69,8 @@ namespace Grimoire.PluginV2.Editor
         internal static async Task<ApiResult<GrimoireDialogAsset>> ImportAsync(
             string gameId, string dialogId, Action<string> progress, GrimoireTranslationCatalog catalog,
             bool syncVariables, bool saveAssets, IDictionary<string, DialogResource> resourceCache,
-            Dictionary<string, GrimoireLocalizedObjectLoader.LoadedObject> sharedViews)
+            Dictionary<string, GrimoireLocalizedObjectLoader.LoadedObject> sharedViews,
+            HashSet<string> pendingDialogIds = null)
         {
             if (string.IsNullOrEmpty(gameId) || string.IsNullOrEmpty(dialogId))
             {
@@ -128,7 +129,8 @@ namespace Grimoire.PluginV2.Editor
 
                 foreach (var linkedId in CollectLinkedDialogIds(nodesById[id]))
                 {
-                    if (queued.Count >= MaxDialogsPerImport)
+                    if (pendingDialogIds != null && !pendingDialogIds.Contains(linkedId)) continue;
+                    if (pendingDialogIds == null && queued.Count >= MaxDialogsPerImport)
                     {
                         break;
                     }
@@ -188,9 +190,17 @@ namespace Grimoire.PluginV2.Editor
             progress?.Invoke("Writing assets...");
             if (GrimoireContentSync.CurrentContext() != context || GrimoireContentSync.ItemPullInterrupted)
                 return ApiResult<GrimoireDialogAsset>.Fail("The workspace or editor mode changed during import.");
-            EnsureFolder();
-
             var existing = FindAllImported();
+            if (pendingDialogIds != null)
+            {
+                foreach (var linkedId in nodesById.Values.SelectMany(CollectLinkedDialogIds))
+                    if (!fetched.ContainsKey(linkedId) &&
+                        (!existing.TryGetValue(linkedId, out var linked) || linked.GameId != gameId))
+                        return ApiResult<GrimoireDialogAsset>.Fail(
+                            $"Linked dialog '{linkedId}' is missing. Include it in the update list and sync again.");
+            }
+
+            EnsureFolder();
             var assets = new Dictionary<string, GrimoireDialogAsset>(StringComparer.Ordinal);
             foreach (var pair in fetched)
             {
@@ -239,6 +249,7 @@ namespace Grimoire.PluginV2.Editor
             }
 
             var root = assets[dialogId];
+            pendingDialogIds?.ExceptWith(assets.Keys);
             Imported?.Invoke(root);
             return ApiResult<GrimoireDialogAsset>.Ok(root);
         }

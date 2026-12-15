@@ -113,7 +113,7 @@ namespace Grimoire.PluginV2.Tests
         [TestCase(true, "2026-11-22T17:00:00Z", "2026-11-22T17:00:00.000001Z", "Changed")]
         public void UpdateCheckComparesServerRevisions(bool present, string saved, string listed, string expected)
         {
-            Assert.AreEqual(expected, GrimoireContentLibraryView.CompareRevision(present, saved, listed).ToString());
+            Assert.AreEqual(expected, GrimoireSyncChanges.CompareRevision(present, saved, listed).ToString());
         }
 
         [Test]
@@ -135,11 +135,11 @@ namespace Grimoire.PluginV2.Tests
                 legacy.ObjectKey = "Door";
                 legacy.ApiSnapshot.ObjectId = item.id;
                 Assert.IsTrue(GrimoireSyncEverything.MatchesObject(legacy, item));
-                Assert.AreEqual(GrimoireContentLibraryView.Revision.Unknown,
-                    GrimoireContentLibraryView.ObjectRevision(item, new[] { legacy, saved }));
+                Assert.AreEqual(GrimoireSyncChanges.Revision.Unknown,
+                    GrimoireSyncChanges.ObjectRevision(item, new[] { legacy, saved }));
                 legacy.ApiSnapshot.SyncedSourceRevision = item.updated_at;
-                Assert.AreEqual(GrimoireContentLibraryView.Revision.Current,
-                    GrimoireContentLibraryView.ObjectRevision(item, new[] { saved, legacy }));
+                Assert.AreEqual(GrimoireSyncChanges.Revision.Current,
+                    GrimoireSyncChanges.ObjectRevision(item, new[] { saved, legacy }));
             }
             finally
             {

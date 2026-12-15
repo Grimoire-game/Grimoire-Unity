@@ -176,6 +176,12 @@ snapshot of every field (including lists of related objects such as `levels`).
 Use **Prefetch references** so nested objects are available in Play Mode and
 builds without a live API call.
 
+**Refresh from Grimoire** and **Sync everything** also save the objects read or
+written by the link's functions, including shared sections. For example, a door
+can complete a quest objective even if the objective has no GameObject in that
+scene. After updating the plugin, refresh existing links and save the scene or
+prefab to include these dependencies in builds.
+
 Other scripts read that snapshot directly — no exported C# database required:
 
 ```csharp
@@ -226,10 +232,13 @@ Use **Content Library > Pull from Grimoire > Sync everything** to run it again.
 Unity remembers a successful full pull for the selected workspace across editor restarts.
 
 Choose **Check for updates** to compare source revisions for dialogs, variables,
-and object links in open scenes. Select a row to pull that item. A first sync
+and object links in open scenes. Choose **Sync changes** to pull the items shown
+in the update list. Search and folder or type filters narrow the batch. Choose
+**Show all content** to return to **Sync everything**, or select a row to pull
+an individual item. A first sync
 establishes the revision for older object snapshots. A variable pull preserves
 the other variables. An object pull updates matching links in open scenes and
-preserves local field edits. A dialog pull includes its linked dialogs and uses
+preserves local field edits. An individual dialog pull includes its linked dialogs and uses
 the project's synced variables. Translation-only edits and changes to referenced
 content can require a pull even when the source revision matches. Use the full
 pull to update closed scenes, prefabs, and the complete translation catalog.

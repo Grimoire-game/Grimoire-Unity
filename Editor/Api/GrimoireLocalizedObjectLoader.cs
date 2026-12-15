@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using UnityEngine;
 
 namespace Grimoire.PluginV2.Editor
 {
@@ -12,6 +13,32 @@ namespace Grimoire.PluginV2.Editor
         {
             public ObjectViewDocument Source;
             public GrimoireObjectSnapshot Snapshot;
+            public readonly List<GrimoireObjectSnapshot> LogicTargets = new List<GrimoireObjectSnapshot>();
+        }
+
+        // Full sync already loads all one-hop references through its shared object cache.
+        // A single-link refresh needs the same logic targets before replacing the saved data.
+        internal static Task<ApiResult<LoadedObject>> LoadForLinkAsync(
+            string gameId, string objectId, GrimoireTranslationCatalog catalog = null,
+            Action<string> progress = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null) =>
+            LoadWithTargetsAsync(objectId, (id, includeLogic) =>
+                LoadAsync(gameId, id, catalog, progress, includeLogic, syncedDialogs));
+
+        internal static async Task<ApiResult<LoadedObject>> LoadWithTargetsAsync(
+            string objectId, Func<string, bool, Task<ApiResult<LoadedObject>>> load)
+        {
+            var root = await load(objectId, true);
+            if (!root.Success) return root;
+            foreach (var id in root.Data.Snapshot.LogicObjectIds())
+            {
+                if (Application.isPlaying && GrimoireObjectCache.TryGet(id, out _)) continue;
+                // Only fields are needed here. Do not follow the target's own functions back to the receiver.
+                var target = await load(id, false);
+                if (!target.Success)
+                    return ApiResult<LoadedObject>.Fail($"Logic target '{id}': {target.Error}", target.Code, target.HttpStatus);
+                root.Data.LogicTargets.Add(target.Data.Snapshot);
+            }
+            return root;
         }
 
         public static async Task<ApiResult<LoadedObject>> LoadAsync(

@@ -22,6 +22,22 @@ namespace Grimoire.PluginV2.Editor
             public string Current;
         }
 
+        internal static GrimoireObjectSnapshot CloneSnapshot(GrimoireObjectSnapshot snapshot) =>
+            snapshot == null ? new GrimoireObjectSnapshot() :
+                JsonUtility.FromJson<GrimoireObjectSnapshot>(JsonUtility.ToJson(snapshot));
+
+        internal static void ApplyLoadedObject(GrimoireObjectLink link, GrimoireLocalizedObjectLoader.LoadedObject loaded,
+            bool preserveLocalEdits, bool clone = false)
+        {
+            ApplyFromDocument(link, loaded.Source, preserveLocalEdits,
+                clone ? CloneSnapshot(loaded.Snapshot) : loaded.Snapshot);
+            foreach (var target in loaded.LogicTargets)
+            {
+                if (Application.isPlaying) GrimoireObjectCache.RegisterNested(target);
+                else link.RememberNestedSnapshot(clone ? CloneSnapshot(target) : target);
+            }
+        }
+
         /// <summary>
         /// Reconcile linked fields from an object view. Preserves local edits when
         /// <paramref name="preserveLocalEdits"/> is true; otherwise local values
@@ -344,8 +360,8 @@ namespace Grimoire.PluginV2.Editor
                 EditorUtility.SetDirty(link);
             }
 
-            var loaded = await GrimoireLocalizedObjectLoader.LoadAsync(
-                gameId, objectId, catalog, progress, includeLogic: true);
+            var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(
+                gameId, objectId, catalog, progress);
             if (!loaded.Success)
             {
                 return ApiResult<ObjectViewDocument>.Fail(
@@ -354,11 +370,7 @@ namespace Grimoire.PluginV2.Editor
 
             if (link == null || link.CachedObjectId != objectId || GrimoireSettings.GameId != gameId)
                 return ApiResult<ObjectViewDocument>.Fail("The linked object changed during refresh.");
-            ApplyFromDocument(
-                link,
-                loaded.Data.Source,
-                preserveLocalEdits,
-                loaded.Data.Snapshot);
+            ApplyLoadedObject(link, loaded.Data, preserveLocalEdits);
             if (loaded.Data.Source?.@object != null)
             {
                 GrimoireObjectKeyResolver.RememberSummary(gameId, loaded.Data.Source.@object);

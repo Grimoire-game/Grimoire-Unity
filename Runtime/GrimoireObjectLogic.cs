@@ -57,15 +57,17 @@ namespace Grimoire.PluginV2
             public string start;
         }
 
-        internal bool Trigger(GrimoireObjectLink link, string name, Action completed = null)
+        internal Function FindFunction(string name) =>
+            Array.Find(functions ?? Array.Empty<Function>(), f => f != null && f.name == name);
+
+        internal bool Trigger(GrimoireObjectLink link, Function function, Action completed)
         {
             if (!IsSupported)
             {
                 if (version != 0) Debug.LogWarning($"[Grimoire Logic] Unsupported logic version {version} on '{link.ObjectKey}'.", link);
                 return false;
             }
-            var fn = Array.Find(functions ?? Array.Empty<Function>(), f => f != null && f.name == name);
-            return fn != null && new Invocation(link, fn, completed).Start();
+            return new Invocation(link, function, completed).Start();
         }
 
         private sealed class Invocation
@@ -116,13 +118,13 @@ namespace Grimoire.PluginV2
                         _dialog = 0;
                         _entered = false;
                     }
-                    _completed?.Invoke();
-                    return true;
                 }
                 catch (InvalidOperationException error)
                 {
                     return Fail(error.Message);
                 }
+                _completed?.Invoke();
+                return true;
             }
 
             private bool Play(Dialog action)
@@ -157,7 +159,9 @@ namespace Grimoire.PluginV2
                 var snapshot = _snapshot;
                 if (operand.kind == "objectField" && (string.IsNullOrEmpty(operand.objectId) ||
                     !GrimoireDialogObjectResolver.TryFindLogicTarget(_link, operand.objectId, out owner, out snapshot)))
-                    throw new InvalidOperationException($"Unavailable target object '{operand.objectId}'.");
+                    throw new InvalidOperationException($"Unavailable target object '{operand.objectId}'. " +
+                        "Refresh the calling Object Link from Grimoire and save the scene or prefab. " +
+                        "If the target has scene links, check for duplicates.");
                 if (snapshot.TryGetField(operand.value, out var field)) return field;
                 throw new InvalidOperationException($"Missing field '{operand.value}' on '{snapshot.ObjectId}'.");
             }
