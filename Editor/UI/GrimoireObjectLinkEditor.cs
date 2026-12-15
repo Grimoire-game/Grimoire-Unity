@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Newtonsoft.Json;
 using UnityEditor;
 using UnityEngine;
@@ -136,6 +137,17 @@ namespace Grimoire.PluginV2.Editor
                 link.DataSource = source;
                 EditorUtility.SetDirty(link);
             }
+            using (new EditorGUI.DisabledScope(!CanPickAsset))
+            {
+                EditorGUI.BeginChangeCheck();
+                var asset = (GrimoireObjectAsset)EditorGUILayout.ObjectField("Imported object",
+                    link.ObjectAsset, typeof(GrimoireObjectAsset), false);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    if (asset) AssignAsset(link, asset);
+                    else Unlink(link);
+                }
+            }
             EditorGUILayout.LabelField("Active: " + link.ActiveSource, EditorStyles.miniLabel);
             if (link.ActiveSource != GrimoireObjectDataSource.VersionDatabase)
             {
@@ -271,53 +283,15 @@ namespace Grimoire.PluginV2.Editor
             {
                 if (GUILayout.Button("Pick from Grimoire..."))
                 {
-                    if (!GrimoireSettings.IsConfigured)
+                    GrimoireContentLibraryWindow.OpenObjectPicker(summary =>
                     {
-                        _validationMessage = "Sign in and choose a workspace first (Window > Grimoire).";
-                        _validationType = MessageType.Warning;
-                    }
-                    else
-                    {
-                        GrimoireContentLibraryWindow.OpenObjectPicker(summary =>
-                        {
-                            var previous = GrimoireGameEngineSync.CaptureIdentity(link);
-
-                            Undo.RecordObject(link, "Pick Grimoire object");
-                            link.ObjectKey = summary.code_id ?? "";
-                            link.CachedObjectId = summary.id;
-                            link.ClearLinkedFields();
-                            GrimoireObjectKeyResolver.Remember(GrimoireSettings.GameId, summary.code_id, summary.id);
-                            GrimoireObjectKeyResolver.RememberSummary(GrimoireSettings.GameId, summary);
-                            EditorUtility.SetDirty(link);
-
-                            if (string.IsNullOrEmpty(summary.code_id))
-                            {
-                                _validationMessage =
-                                    $"'{summary.name}' has no key (code_id) in Grimoire. The link uses its UUID, " +
-                                    "but giving the object a Code ID in Grimoire makes the link robust.";
-                                _validationType = MessageType.Warning;
-                            }
-                            else
-                            {
-                                _validationMessage = $"Linked to '{summary.name}' ({summary.code_id}).";
-                                _validationType = MessageType.Info;
-                            }
-
-                            // If this GameObject was previously linked to another
-                            // Grimoire object, drop the old engine instance first.
-                            if (!string.IsNullOrEmpty(previous.ObjectId) &&
-                                previous.ObjectId != summary.id)
-                            {
-                                RemovePreviousThenUpsert(link, previous, refreshFields: true);
-                            }
-                            else
-                            {
-                                SyncUpsert(link, _validationMessage, refreshFields: true);
-                            }
-
-                            Repaint();
-                        });
-                    }
+                        if (!link || !CanPickAsset) return;
+                        var gameId = string.IsNullOrEmpty(summary.game_id) ? GrimoireSettings.GameId : summary.game_id;
+                        var asset = GrimoireObjectImporter.FindAll(gameId).FirstOrDefault(a => a.ObjectId == summary.id);
+                        if (!asset) return;
+                        GrimoireObjectKeyResolver.RememberSummary(gameId, summary);
+                        AssignAsset(link, asset);
+                    });
                 }
 
                 using (new EditorGUI.DisabledScope(!link.IsLinked))
@@ -910,8 +884,26 @@ namespace Grimoire.PluginV2.Editor
             return count;
         }
 
+        private bool CanPickAsset => !_syncing && !GrimoireGameEngineSync.IsPlayModeBlocked &&
+            !GrimoireContentSync.IsRunning && !GrimoireContentSync.IsSyncingItem;
+
+        private void AssignAsset(GrimoireObjectLink link, GrimoireObjectAsset asset)
+        {
+            var previous = GrimoireGameEngineSync.CaptureIdentity(link);
+            GrimoireContentLibraryView.ApplySceneBinding(link.gameObject, asset);
+            _validationMessage = $"Linked to '{asset.DisplayName}'.";
+            _validationType = MessageType.Info;
+            if (GrimoireSettings.IsConfigured && asset.GameId == GrimoireSettings.GameId)
+            {
+                if (!string.IsNullOrEmpty(previous.ObjectId) && previous.GameId == asset.GameId && previous.ObjectId != asset.ObjectId)
+                    RemovePreviousThenUpsert(link, previous);
+                else SyncUpsert(link, _validationMessage);
+            }
+            Repaint();
+        }
+
         private async void SyncUpsert(
-            GrimoireObjectLink link, string successMessage, bool refreshFields = false)
+            GrimoireObjectLink link, string successMessage)
         {
             if (_syncing || link == null)
             {
@@ -942,24 +934,6 @@ namespace Grimoire.PluginV2.Editor
                 GrimoireGameEngineSyncHooks.Remember(link);
                 _validationMessage = successMessage;
                 _validationType = MessageType.Info;
-
-                if (refreshFields)
-                {
-                    var fields = await GrimoireLinkedFieldStore.RefreshFromGrimoireAsync(
-                        link, preserveLocalEdits: false);
-                    if (fields.Success)
-                    {
-                        var count = link.LinkedFields?.Count ?? 0;
-                        _validationMessage =
-                            $"{successMessage} Loaded {count} editable field{(count == 1 ? "" : "s")}.";
-                    }
-                    else if (!string.IsNullOrEmpty(fields.Error))
-                    {
-                        _validationMessage =
-                            $"{successMessage} Field refresh failed: {fields.Error}";
-                        _validationType = MessageType.Warning;
-                    }
-                }
             }
             else
             {
@@ -973,8 +947,7 @@ namespace Grimoire.PluginV2.Editor
 
         private async void RemovePreviousThenUpsert(
             GrimoireObjectLink link,
-            GrimoireGameEngineSync.LinkIdentity previous,
-            bool refreshFields = false)
+            GrimoireGameEngineSync.LinkIdentity previous)
         {
             if (_syncing || link == null)
             {
@@ -1006,19 +979,6 @@ namespace Grimoire.PluginV2.Editor
                     _validationMessage = "Linked and queued game_engine_data for review.";
                     _validationType = MessageType.Info;
                 }
-
-                if (refreshFields)
-                {
-                    var fields = await GrimoireLinkedFieldStore.RefreshFromGrimoireAsync(
-                        link, preserveLocalEdits: false);
-                    if (fields.Success)
-                    {
-                        var count = link.LinkedFields?.Count ?? 0;
-                        _validationMessage =
-                            $"Linked and loaded {count} editable field{(count == 1 ? "" : "s")}.";
-                        _validationType = MessageType.Info;
-                    }
-                }
             }
             else
             {
@@ -1042,12 +1002,15 @@ namespace Grimoire.PluginV2.Editor
             _syncing = true;
             Repaint();
 
-            var result = await GrimoireGameEngineSync.RemoveAsync(link, identity);
+            var result = GrimoireSettings.IsConfigured && identity.GameId == GrimoireSettings.GameId
+                ? await GrimoireGameEngineSync.RemoveAsync(link, identity) : null;
+            if (!link) { _syncing = false; return; }
 
             Undo.RecordObject(link, "Unlink Grimoire object");
             link.ObjectKey = "";
             link.CachedObjectId = "";
             link.ClearLinkedFields();
+            PrefabUtility.RecordPrefabInstancePropertyModifications(link);
             EditorUtility.SetDirty(link);
             GrimoireLinkedFieldStore.NotifyExternalChange();
             GrimoireGameEngineSyncHooks.Forget(link);
@@ -1055,9 +1018,9 @@ namespace Grimoire.PluginV2.Editor
 
             _syncing = false;
 
-            if (result.Success)
+            if (result == null || result.Success)
             {
-                _validationMessage = "Unlinked and removed from game_engine_data.";
+                _validationMessage = result == null ? "Unlinked locally." : "Unlinked and removed from game_engine_data.";
                 _validationType = MessageType.Info;
             }
             else

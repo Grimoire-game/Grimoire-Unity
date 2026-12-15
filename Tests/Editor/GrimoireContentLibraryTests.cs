@@ -8,13 +8,21 @@ namespace Grimoire.PluginV2.Tests
 {
     public class GrimoireContentLibraryTests
     {
-        private static GrimoireLocalizedObjectLoader.LoadedObject BindingTarget(string id, string key)
+        private readonly List<GrimoireObjectAsset> _assets = new List<GrimoireObjectAsset>();
+
+        private GrimoireObjectAsset BindingTarget(string id, string key)
         {
-            return new GrimoireLocalizedObjectLoader.LoadedObject
-            {
-                Source = new ObjectViewDocument { @object = new ObjectSummary { id = id, code_id = key } },
-                Snapshot = new GrimoireObjectSnapshot { ObjectId = id, ObjectKey = key },
-            };
+            var asset = ScriptableObject.CreateInstance<GrimoireObjectAsset>();
+            asset.SetData("game", new GrimoireObjectSnapshot { ObjectId = id, ObjectKey = key }, new List<GrimoireLinkedField>());
+            _assets.Add(asset);
+            return asset;
+        }
+
+        [TearDown]
+        public void DestroyTestAssets()
+        {
+            foreach (var asset in _assets) Object.DestroyImmediate(asset);
+            _assets.Clear();
         }
 
         [Test]
@@ -62,7 +70,8 @@ namespace Grimoire.PluginV2.Tests
                 var next = BindingTarget("mother", "");
                 Assert.AreSame(link, GrimoireContentLibraryView.ApplySceneBinding(mom, next));
                 Assert.AreEqual("mother", link.CachedObjectId);
-                Assert.AreSame(next.Snapshot, link.ApiSnapshot);
+                Assert.AreSame(next, link.ObjectAsset);
+                Assert.AreNotSame(next.Snapshot, link.ApiSnapshot);
                 Assert.IsEmpty(link.VersionKey);
                 Assert.IsEmpty(link.NestedSnapshots);
                 Assert.IsFalse(link.SyncRotation);

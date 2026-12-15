@@ -61,8 +61,8 @@ an empty object key and UUID appears as **Unlinked** and is ignored by **Sync
 everything**. Selecting **Link to** assigns an object to the existing component.
 Objects selected by UUID remain connected even when they have no Code ID.
 
-The library loads each resource in pages and also shows imported dialog assets
-and synced variables in the project. You can import or update a dialog, or sync
+The library loads each resource in pages and also shows imported object and dialog assets
+and synced variables in the project. You can import or update an object or dialog, or sync
 variables, directly from its details. The Grimoire Object Link inspector uses
 the same browser as its object picker; the Dialog Player inspector can pick an
 imported dialog from it.
@@ -75,8 +75,8 @@ appear under **Other folders** and the original ID remains visible in details.
 
 In **Grimoire > Settings**, choose the project's **Object data source**:
 
-- **Connected Snapshot** uses values synced from the API onto each Object Link.
-  Player builds read that saved snapshot; they do not need a live API session.
+- **Connected Snapshot** reads the imported object asset and applies the link’s local field overrides.
+  Existing links with embedded snapshots remain usable until their next sync.
 - **Version Database** uses the imported version's `Database.Library` and live
   `ObjectRuntime` values. Import a Runtime Content Database version first.
 
@@ -170,11 +170,12 @@ the increment.
 Add the `Grimoire > Grimoire Object Link` component to a GameObject and click
 **Pick from Grimoire...** to search and select an object.
 
-The resolved object UUID is cached on the component so subsequent lookups skip
-the key-resolution step. **Pick** / **Refresh from Grimoire** also stores an API
-snapshot of every field (including lists of related objects such as `levels`).
-Use **Prefetch references** so nested objects are available in Play Mode and
-builds without a live API call.
+**Sync everything** imports one asset per object into `Assets/GrimoireObjects/`, including objects
+that have never been placed in a scene. For a single object, choose **Import object into project**
+in its Content Library details. Pick the object or drag its asset onto the Object Link’s
+**Imported object** field to assign it locally. Each scene
+instance keeps its own editable values. Commit the assets and their `.meta` files alongside
+the project's Grimoire package dependency so teammates can use the synced content offline.
 
 **Refresh from Grimoire** and **Sync everything** also save the objects read or
 written by the link's functions, including shared sections. For example, a door
@@ -193,7 +194,7 @@ level.TryGetString("title", out var title);
 level.TryGetDisplayString("title", out var localizedTitle); // active language
 ```
 
-Linking also upserts this scene instance into the object's `game_engine_data`
+When connected to its game, linking also upserts this scene instance into the object's `game_engine_data`
 (so Grimoire knows it exists in the engine). Removing the component, deleting
 the GameObject, or clicking **Unlink** removes that entry again.
 
@@ -232,7 +233,7 @@ Use **Content Library > Pull from Grimoire > Sync everything** to run it again.
 Unity remembers a successful full pull for the selected workspace across editor restarts.
 
 Choose **Check for updates** to compare source revisions for dialogs, variables,
-and object links in open scenes. Choose **Sync changes** to pull the items shown
+and imported objects, including their links in open scenes. Choose **Sync changes** to pull the items shown
 in the update list. Search and folder or type filters narrow the batch. Choose
 **Show all content** to return to **Sync everything**, or select a row to pull
 an individual item. A first sync
@@ -245,9 +246,9 @@ pull to update closed scenes, prefabs, and the complete translation catalog.
 
 The pull downloads the game's language and string catalogs
 once, then updates the runtime string and variable libraries, all game dialogs,
-scene/prefab text links, object links, and cached nested objects. Every configured
-language is stored in Unity for offline builds. Unrelated remote objects are not
-created as assets. Local text and editable-field deviations are preserved, and
+all game objects, and scene/prefab links. Each imported object keeps its Unity asset identity
+across renames and subsequent syncs. References to other objects and dialogs are stored on
+the asset. Every configured language is stored for offline builds. Local text and editable-field deviations are preserved, and
 the final summary lists anything skipped or failed. Non-fatal dialog import
 notes are counted separately as warnings; they do not count as skipped dialogs.
 Object lookup warnings include the object UUID, selected game, and API error.

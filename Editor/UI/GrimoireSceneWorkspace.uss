@@ -76,6 +76,10 @@
 .grimoire-scene .scene-item-badge.object { color: #b6f0ce; background-color: #24523b; }
 .grimoire-scene .scene-item-badge.text { color: #b5d9f6; background-color: #25506a; }
 .grimoire-scene .scene-item-badge.unlinked { color: #e0c5d2; background-color: #51414b; }
+.grimoire-scene .scene-item-badge.binding { color: white; background-color: #7050b5; }
+.grimoire-scene .scene-binding-spinner { width: 16px; height: 16px; margin-right: 7px; flex-shrink: 0; }
+.grimoire-scene .scene-binding-title { flex-shrink: 1; font-size: 15px; -unity-font-style: bold; white-space: normal; }
+.grimoire-scene .scene-binding-progress { white-space: normal; }
 .grimoire-scene .scene-item-meta { color: #a7a9b5; font-size: 11px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .grimoire-scene.light .scene-item-meta { color: #6b6d76; }
 .grimoire-scene .scene-item-side { align-items: flex-end; min-width: 85px; }
@@ -116,6 +120,8 @@
 .grimoire-scene.light .scene-info { background-color: #eee7f8; border-left-color: #7654c8; }
 .grimoire-scene .scene-primary { min-height: 30px; margin-top: 8px; background-color: #7050c9; color: white; }
 .grimoire-scene .scene-titlebar .scene-primary { margin-top: 0; }
+.grimoire-scene .scene-binding-actions { flex-wrap: wrap; margin-bottom: 6px; }
+.grimoire-scene .scene-binding-actions .scene-primary { flex-grow: 1; margin-top: 0; }
 .grimoire-scene .scene-legacy-detail { flex-grow: 1; min-height: 140px; }
 .grimoire-scene .scene-footer { min-height: 24px; padding-left: 10px; padding-top: 4px; background-color: #34353b; color: #a8abb6; font-size: 11px; }
 .grimoire-scene.light .scene-footer { background-color: #e3e3e6; color: #63656e; }

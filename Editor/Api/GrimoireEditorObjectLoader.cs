@@ -56,7 +56,7 @@ namespace Grimoire.PluginV2.Editor
             var refreshed = 0;
             foreach (var link in links)
             {
-                if (link == null || (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId)))
+                if (link == null || link.ObjectAsset || (!link.HasKey && string.IsNullOrEmpty(link.CachedObjectId)))
                 {
                     continue;
                 }

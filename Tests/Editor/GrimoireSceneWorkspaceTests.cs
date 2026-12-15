@@ -48,8 +48,7 @@ namespace Grimoire.PluginV2.Editor.Tests
             var child = new GameObject("Unlinked Child");
             child.transform.SetParent(root.transform);
             var placeholder = child.AddComponent<GrimoireObjectLink>();
-            var view = new GrimoireSceneWorkspaceView(_ => null, _ => null, _ => { },
-                () => { });
+            var view = new GrimoireSceneWorkspaceView(_ => null, _ => null, _ => { });
             try
             {
                 var host = new VisualElement();
@@ -63,11 +62,15 @@ namespace Grimoire.PluginV2.Editor.Tests
                 Assert.That(childIndex, Is.GreaterThanOrEqualTo(0),
                     "The unlinked child should be in the Scene list.");
                 Assert.That(host.Q<Label>(className: "scene-link-name").text, Is.EqualTo("Ready to bind"));
+                Assert.That(host.Query<Button>().ToList().Exists(button => button.text == "Bind Grimoire object ▾"), Is.True);
+                Assert.That(host.Query<Button>().ToList().Exists(button => button.text == "Unlink"), Is.False);
                 Assert.IsTrue(host.Query<Label>().ToList().Exists(label => label.text.EndsWith("2 unlinked")));
 
                 placeholder.CachedObjectId = "assigned-uuid";
                 view.Refresh();
                 Assert.That(host.Q<Label>(className: "scene-linked-badge").text, Is.EqualTo("Linked"));
+                Assert.That(host.Query<Button>().ToList().Exists(button => button.text == "Change binding ▾"), Is.True);
+                Assert.That(host.Query<Button>().ToList().Exists(button => button.text == "Unlink" && button.enabledSelf), Is.True);
                 Assert.IsTrue(host.Query<Label>().ToList().Exists(label => label.text.EndsWith("1 unlinked")));
 
                 Selection.activeGameObject = root;

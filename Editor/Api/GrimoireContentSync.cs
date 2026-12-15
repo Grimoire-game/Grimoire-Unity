@@ -9,7 +9,7 @@ namespace Grimoire.PluginV2.Editor
     internal static class GrimoireContentSync
     {
         private static string SessionKey =>
-            $"GrimoireV2_{PlayerSettings.productGUID}_InitialContentSync";
+            $"GrimoireV2_{PlayerSettings.productGUID}_InitialContentSync_ObjectAssets";
         private static string LastFullPullKey => SessionKey + "_CompletedContext";
 
         private static string _runningContext;
