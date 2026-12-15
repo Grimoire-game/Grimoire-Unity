@@ -283,6 +283,8 @@ namespace Grimoire.PluginV2.Editor
             SaveAndClose(openedScenes, summary);
             progress?.Invoke("Saving synced content...", 0.97f);
             Finish(summary);
+            if (!summary.Cancelled && !Cancelled(progress, "Syncing template field definitions...", 0.99f, summary))
+                await GrimoireTemplateSync.RefreshAsync(gameId, context, summary.Warnings.Add);
             progress?.Invoke("Sync complete", 1f);
             return ApiResult<Summary>.Ok(summary);
         }
@@ -305,12 +307,13 @@ namespace Grimoire.PluginV2.Editor
         }
 
         internal static async Task<ApiResult<ObjectViewDocument>> SyncObjectAsync(string gameId, ObjectSummary item,
-            GrimoireTranslationCatalog catalog = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null)
+            GrimoireTranslationCatalog catalog = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null,
+            bool refreshTemplates = true)
         {
             var context = GrimoireContentSync.CurrentContext();
             if (!await GrimoireAuthSession.EnsureFreshTokenAsync())
                 return ApiResult<ObjectViewDocument>.Fail("Your Grimoire session has expired. Sign in again.");
-            var imported = await GrimoireObjectImporter.ImportOneAsync(gameId, item, catalog, syncedDialogs);
+            var imported = await GrimoireObjectImporter.ImportOneAsync(gameId, item, catalog, syncedDialogs, refreshTemplates: refreshTemplates);
             if (!imported.Success) return imported;
             if (!GrimoireContentSync.CanApply(context))
                 return ApiResult<ObjectViewDocument>.Fail("The workspace or editor mode changed during sync.");

@@ -20,6 +20,8 @@ namespace Grimoire.PluginV2.Editor
             var summary = document.@object;
             if (summary != null)
             {
+                snapshot.GameId = summary.game_id;
+                snapshot.TemplateId = summary.template?.id;
                 snapshot.ObjectId = summary.id ?? "";
                 snapshot.ObjectKey = summary.code_id ?? "";
                 snapshot.Name = summary.name ?? "";

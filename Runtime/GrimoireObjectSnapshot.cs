@@ -498,6 +498,11 @@ namespace Grimoire.PluginV2
     [Serializable]
     public class GrimoireObjectSnapshot
     {
+        [SerializeField] private string _gameId;
+        [SerializeField] private string _templateId;
+        public string GameId { get => _gameId; internal set => _gameId = value; }
+        public string TemplateId { get => _templateId; internal set => _templateId = value; }
+
         public GrimoireObjectLogic Logic;
         [SerializeField] private string _syncedSourceRevision = "";
         public string SyncedSourceRevision
@@ -601,14 +606,16 @@ namespace Grimoire.PluginV2
             for (var i = 0; i < _fields.Count; i++)
             {
                 var candidate = _fields[i];
-                if (candidate != null && candidate.MatchesName(name))
+                if (candidate == null) continue;
+                if (string.Equals(candidate.FieldId, name, StringComparison.OrdinalIgnoreCase))
                 {
                     field = candidate;
                     return true;
                 }
+                if (field == null && candidate.MatchesName(name)) field = candidate;
             }
 
-            return false;
+            return field != null;
         }
 
         public bool TryGetString(string name, out string value)
@@ -656,6 +663,11 @@ namespace Grimoire.PluginV2
                 return false;
             }
 
+            return TryParseBool(raw, out value);
+        }
+
+        internal static bool TryParseBool(string raw, out bool value)
+        {
             raw = (raw ?? "").Trim();
             if (string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
                 || raw == "1"
@@ -674,6 +686,7 @@ namespace Grimoire.PluginV2
                 return true;
             }
 
+            value = false;
             return false;
         }
 
@@ -685,6 +698,13 @@ namespace Grimoire.PluginV2
                 return false;
             }
 
+            return TryParseVector(raw, out value);
+        }
+
+        internal static bool TryParseVector(string raw, out Vector3 value)
+        {
+            value = Vector3.zero;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
             var parts = raw
                 .Replace("(", "")
                 .Replace(")", "")
@@ -774,6 +794,12 @@ namespace Grimoire.PluginV2
                     && string.Equals(field.FieldId, fieldId, StringComparison.Ordinal))
                 {
                     field.Value = value ?? "";
+                    // An inspector scalar override edits the first item of a multi-value field.
+                    if (field.Multiple && !field.IsReferenceField)
+                    {
+                        if (field.Values.Count > 0) field.Values[0] = field.Value;
+                        else if (field.Value.Length > 0) field.Values.Add(field.Value);
+                    }
                     field.ClearLocalizedValues();
                     if (field.IsReferenceField)
                     {
