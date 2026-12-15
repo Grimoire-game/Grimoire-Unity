@@ -106,7 +106,8 @@ namespace Grimoire.PluginV2.Editor
 
             if (link != null && documentChanged)
             {
-                GrimoireLinkedFieldStore.ApplyFromDocument(link, document, preserveLocalEdits: true);
+                // Imported links keep the editable baseline and all locales from their last sync.
+                if (!link.ObjectAsset) GrimoireLinkedFieldStore.ApplyFromDocument(link, document, preserveLocalEdits: true);
                 _statusMessage = null;
                 _error = null;
                 NotifyDirtyChanged();

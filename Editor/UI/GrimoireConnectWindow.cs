@@ -152,8 +152,7 @@ namespace Grimoire.PluginV2.Editor
             _sceneView = new GrimoireSceneWorkspaceView(
                 link => link == _link ? _document : null,
                 link => link == _link ? _error ?? (_loading ? _statusMessage : null) : null,
-                DrawSceneObjectDetailTab,
-                OnSelectionChanged);
+                DrawSceneObjectDetailTab);
             _stringsView = new GrimoireStringsView();
 
             _syncPanel = new GrimoireSyncPanel();
@@ -174,6 +173,7 @@ namespace Grimoire.PluginV2.Editor
             _variablesPanel.RepaintNeeded += ScheduleRepaint;
 
             Selection.selectionChanged += OnSelectionChanged;
+            Undo.undoRedoPerformed += OnSceneUndoRedo;
             GrimoireAuthSession.Changed += OnAuthChanged;
             GrimoireSettings.Changed += OnSettingsChanged;
             GrimoireContentSync.Changed += OnContentSyncChanged;
@@ -315,8 +315,10 @@ namespace Grimoire.PluginV2.Editor
             _workspaceRoot.Add(body);
             root.Add(_workspaceRoot);
 
-            _libraryView?.Deactivate();
+            DisconnectLibraryView();
             _libraryView = new GrimoireContentLibraryView();
+            _libraryView.SceneBindingChanged += _sceneView.RefreshBinding;
+            _libraryView.SceneObjectLinkChanged += OnSceneObjectLinkChanged;
             _libraryView.Activate();
             _libraryView.Build(_libraryHost, true);
             _sceneView?.Build(_sceneHost, _libraryView);
@@ -384,13 +386,28 @@ namespace Grimoire.PluginV2.Editor
             }
         }
 
+        private void OnSceneObjectLinkChanged(GrimoireObjectLink link)
+        {
+            if (link == _link || (link != null && _selectedTab == TabScene && link.gameObject == Selection.activeGameObject))
+                LoadLink(link);
+        }
+
+        private void DisconnectLibraryView()
+        {
+            if (_libraryView == null) return;
+            _libraryView.SceneBindingChanged -= _sceneView.RefreshBinding;
+            _libraryView.SceneObjectLinkChanged -= OnSceneObjectLinkChanged;
+            _libraryView.Deactivate();
+            _libraryView = null;
+        }
+
         private void OnDisable()
         {
-            _libraryView?.Deactivate();
-            _libraryView = null;
+            DisconnectLibraryView();
             _sceneView?.Deactivate();
             _stringsView?.Deactivate();
             Selection.selectionChanged -= OnSelectionChanged;
+            Undo.undoRedoPerformed -= OnSceneUndoRedo;
             GrimoireAuthSession.Changed -= OnAuthChanged;
             GrimoireSettings.Changed -= OnSettingsChanged;
             GrimoireContentSync.Changed -= OnContentSyncChanged;
@@ -538,6 +555,19 @@ namespace Grimoire.PluginV2.Editor
             ScheduleRepaint();
         }
 
+        private void OnSceneUndoRedo()
+        {
+            if (_selectedTab != TabScene || _showLibrary || _settingsOpen) return;
+            var target = Selection.activeGameObject;
+            var link = target != null ? target.GetComponent<GrimoireObjectLink>() : null;
+            if (link != null && !link.IsLinked) link = null;
+            if (link == _link && (link != null || (_document == null && !_loading))) return;
+
+            _libraryView?.ClearFinishedBinding();
+            LoadLink(link);
+            _sceneView?.Refresh();
+        }
+
         private void OnSelectionChanged()
         {
             if (_selectedTab != TabScene)
@@ -636,13 +666,14 @@ namespace Grimoire.PluginV2.Editor
         private async void LoadLink(GrimoireObjectLink link, bool force = false)
         {
             var generation = ++_loadGeneration;
-            _link = link.IsLinked ? link : null;
+            _link = link != null && link.IsLinked ? link : null;
             _error = null;
             _document = force && _link != null ? _document : null;
             _loading = false;
             _statusMessage = null;
 
-            if (_link == null || !GrimoireSettings.IsConfigured)
+            if (_link == null || !GrimoireSettings.IsConfigured ||
+                (_link.ObjectAsset && _link.ObjectAsset.GameId != GrimoireSettings.GameId))
             {
                 Repaint();
                 return;
@@ -696,7 +727,7 @@ namespace Grimoire.PluginV2.Editor
                 return;
             }
 
-            if (!view.Success && resolvedFromCache && view.HttpStatus == 404 && link.HasKey)
+            if (!view.Success && !link.ObjectAsset && resolvedFromCache && view.HttpStatus == 404 && link.HasKey)
             {
                 link.CachedObjectId = "";
                 GrimoireObjectKeyResolver.InvalidateCache(gameId);

@@ -69,6 +69,49 @@ namespace Grimoire.PluginV2
         [HideInInspector]
         private List<GrimoireObjectSnapshot> _nestedSnapshots = new List<GrimoireObjectSnapshot>();
 
+        [SerializeField, HideInInspector] private GrimoireObjectAsset _objectAsset;
+        [NonSerialized] private GrimoireObjectSnapshot _assetSnapshot;
+        [NonSerialized] private List<GrimoireObjectSnapshot> _assetNested;
+        [NonSerialized] private GrimoireObjectAsset _loadedAsset;
+        [NonSerialized] private int _loadedGeneration;
+
+        public GrimoireObjectAsset ObjectAsset => _objectAsset;
+
+        internal void BindAsset(GrimoireObjectAsset asset, bool preserveLocalEdits)
+        {
+            if (!preserveLocalEdits)
+            {
+                _linkedFields.Clear();
+                _nestedSnapshots.Clear();
+            }
+            _objectAsset = asset;
+            _objectKey = asset.ObjectKey ?? "";
+            _cachedObjectId = asset.ObjectId;
+            _snapshot = new GrimoireObjectSnapshot();
+            _loadedAsset = null;
+            EnsureAssetData();
+            PruneNestedSnapshots();
+            GrimoireObjectCache.Register(this);
+        }
+
+        private void EnsureAssetData()
+        {
+            if (!_objectAsset || (_loadedAsset == _objectAsset && _loadedGeneration == GrimoireObjectAsset.ImportGeneration))
+                return;
+            _loadedAsset = _objectAsset;
+            _loadedGeneration = GrimoireObjectAsset.ImportGeneration;
+            _assetSnapshot = _objectAsset.CopySnapshot();
+            _linkedFields = _objectAsset.CopyFields(_linkedFields);
+            foreach (var field in _linkedFields)
+                if (field.IsDeviated) _assetSnapshot.SetFieldValue(field.FieldId, field.LocalValue);
+            _assetNested = new List<GrimoireObjectSnapshot>();
+            foreach (var reference in _objectAsset.References)
+                if (reference) _assetNested.Add(reference.CopySnapshot());
+            foreach (var nested in _nestedSnapshots)
+                if (nested != null && !_assetNested.Exists(item => item.ObjectId == nested.ObjectId))
+                    _assetNested.Add(nested);
+        }
+
         [NonSerialized]
         private List<GrimoireRuntimeFieldChange> _runtimeChanges;
 
@@ -103,11 +146,11 @@ namespace Grimoire.PluginV2
         /// <summary>The Grimoire object key (<c>code_id</c>) this GameObject is linked to.</summary>
         public string ObjectKey
         {
-            get => _objectKey;
+            get => _objectAsset ? _objectAsset.ObjectKey ?? "" : _objectKey;
             set
             {
                 var trimmed = value?.Trim() ?? "";
-                if (trimmed == _objectKey)
+                if (trimmed == ObjectKey)
                 {
                     return;
                 }
@@ -130,10 +173,14 @@ namespace Grimoire.PluginV2
         public string CachedObjectId
         {
             get => _cachedObjectId;
-            set => _cachedObjectId = value ?? "";
+            set
+            {
+                if (_objectAsset && _objectAsset.ObjectId != value) ClearSnapshot();
+                _cachedObjectId = value ?? "";
+            }
         }
 
-        public bool HasKey => !string.IsNullOrWhiteSpace(_objectKey);
+        public bool HasKey => !string.IsNullOrWhiteSpace(ObjectKey);
 
         /// <summary>A component can remain on a GameObject before a Grimoire object is assigned.</summary>
         public bool IsLinked => HasKey || !string.IsNullOrWhiteSpace(_cachedObjectId);
@@ -164,7 +211,7 @@ namespace Grimoire.PluginV2
         public static IReadOnlyList<string> AvailableVersionKeys => GrimoireVersionObjectAdapter.Keys;
 
         public bool TryGetResolvedVersionKey(out string key) =>
-            GrimoireVersionObjectAdapter.TryResolveKey(_versionKey, _objectKey, _snapshot?.Name, out key);
+            GrimoireVersionObjectAdapter.TryResolveKey(_versionKey, ObjectKey, ApiSnapshot?.Name, out key);
 
         public bool SyncPosition
         {
@@ -195,13 +242,17 @@ namespace Grimoire.PluginV2
         /// with the scene; compare against <see cref="GrimoireLinkedField.GrimoireValue"/>
         /// to detect deviations that need syncing.
         /// </summary>
-        public IReadOnlyList<GrimoireLinkedField> LinkedFields => _linkedFields;
+        public IReadOnlyList<GrimoireLinkedField> LinkedFields
+        {
+            get { EnsureAssetData(); return _linkedFields; }
+        }
 
         /// <summary>True when any writable linked field differs from its Grimoire baseline.</summary>
         public bool HasFieldDeviations
         {
             get
             {
+                EnsureAssetData();
                 if (_linkedFields == null)
                 {
                     return false;
@@ -224,6 +275,7 @@ namespace Grimoire.PluginV2
         {
             get
             {
+                EnsureAssetData();
                 if (_linkedFields == null)
                 {
                     return 0;
@@ -252,9 +304,9 @@ namespace Grimoire.PluginV2
         {
             get
             {
-                if (ActiveSource == GrimoireObjectDataSource.ConnectedSnapshot) return _snapshot;
+                if (ActiveSource == GrimoireObjectDataSource.ConnectedSnapshot) return ApiSnapshot;
                 if (!TryGetResolvedVersionKey(out var key) ||
-                    !GrimoireVersionObjectAdapter.TryBuildSnapshot(key, _snapshot?.Name, out var snapshot))
+                    !GrimoireVersionObjectAdapter.TryBuildSnapshot(key, ApiSnapshot?.Name, out var snapshot))
                     return null;
                 ApplyVersionAliases(snapshot);
                 OverlayVersionLocalValues(snapshot);
@@ -267,9 +319,9 @@ namespace Grimoire.PluginV2
             foreach (var field in version.Fields)
             {
                 if (field == null) continue;
-                if (_snapshot?.Fields != null)
+                if (ApiSnapshot?.Fields != null)
                 {
-                    foreach (var apiField in _snapshot.Fields)
+                    foreach (var apiField in ApiSnapshot.Fields)
                     {
                         if (apiField == null ||
                             (!SameFieldName(field.Label, apiField.Label) &&
@@ -285,7 +337,7 @@ namespace Grimoire.PluginV2
                         !string.IsNullOrWhiteSpace(alias.ApiField))
                     {
                         field.Aliases.Add(alias.ApiField.Trim());
-                        if (_snapshot != null && _snapshot.TryGetField(alias.ApiField.Trim(), out var apiField))
+                        if (ApiSnapshot != null && ApiSnapshot.TryGetField(alias.ApiField.Trim(), out var apiField))
                         {
                             if (!string.IsNullOrEmpty(apiField.FieldId)) field.Aliases.Add(apiField.FieldId);
                             if (!string.IsNullOrEmpty(apiField.Label)) field.Aliases.Add(apiField.Label);
@@ -295,8 +347,11 @@ namespace Grimoire.PluginV2
             }
         }
 
-        /// <summary>The serialized API copy, even while the version is selected.</summary>
-        public GrimoireObjectSnapshot ApiSnapshot => _snapshot;
+        /// <summary>The instance’s connected values, even while the version database is selected.</summary>
+        public GrimoireObjectSnapshot ApiSnapshot
+        {
+            get { EnsureAssetData(); return _objectAsset ? _assetSnapshot : _snapshot; }
+        }
 
         public bool HasSnapshot
         {
@@ -308,18 +363,24 @@ namespace Grimoire.PluginV2
         }
 
         /// <summary>Nested objects fetched on demand and persisted in Edit Mode.</summary>
-        public IReadOnlyList<GrimoireObjectSnapshot> NestedSnapshots => _nestedSnapshots;
+        public IReadOnlyList<GrimoireObjectSnapshot> NestedSnapshots
+        {
+            get { EnsureAssetData(); return _objectAsset ? _assetNested : _nestedSnapshots; }
+        }
 
         /// <summary>Editor/API helper: replace the full linked-field list.</summary>
         public void ReplaceLinkedFields(List<GrimoireLinkedField> fields)
         {
+            EnsureAssetData();
             _linkedFields = fields ?? new List<GrimoireLinkedField>();
         }
 
         /// <summary>Editor/API helper: replace the root API snapshot.</summary>
         public void ReplaceSnapshot(GrimoireObjectSnapshot snapshot)
         {
-            _snapshot = snapshot ?? new GrimoireObjectSnapshot();
+            EnsureAssetData();
+            if (_objectAsset) _assetSnapshot = snapshot ?? new GrimoireObjectSnapshot();
+            else _snapshot = snapshot ?? new GrimoireObjectSnapshot();
             PruneNestedSnapshots();
             GrimoireObjectCache.Register(this);
         }
@@ -333,6 +394,9 @@ namespace Grimoire.PluginV2
 
         public void ClearSnapshot()
         {
+            _objectAsset = _loadedAsset = null;
+            _assetSnapshot = null;
+            _assetNested = null;
             _snapshot = new GrimoireObjectSnapshot();
             _nestedSnapshots?.Clear();
             _versionOverrides?.Clear();
@@ -349,6 +413,12 @@ namespace Grimoire.PluginV2
                 return;
             }
 
+            EnsureAssetData();
+            if (_objectAsset)
+            {
+                _assetNested.RemoveAll(item => item.MatchesIdOrKey(snapshot.ObjectId) || item.MatchesIdOrKey(snapshot.ObjectKey));
+                _assetNested.Add(snapshot);
+            }
             if (_nestedSnapshots == null)
             {
                 _nestedSnapshots = new List<GrimoireObjectSnapshot>();
@@ -383,7 +453,7 @@ namespace Grimoire.PluginV2
         /// <summary>Copy local editable values onto the snapshot so scripts read them.</summary>
         public void OverlayLinkedFieldValues()
         {
-            if (_snapshot == null || _linkedFields == null)
+            if (ApiSnapshot == null || _linkedFields == null)
             {
                 return;
             }
@@ -396,12 +466,13 @@ namespace Grimoire.PluginV2
                     continue;
                 }
 
-                _snapshot.SetFieldValue(linked.FieldId, linked.LocalValue);
+                ApiSnapshot.SetFieldValue(linked.FieldId, linked.LocalValue);
             }
         }
 
         public bool TryGetLinkedField(string fieldId, out GrimoireLinkedField field)
         {
+            EnsureAssetData();
             field = null;
             if (string.IsNullOrEmpty(fieldId) || _linkedFields == null)
             {
@@ -792,14 +863,15 @@ namespace Grimoire.PluginV2
 
         private GrimoireObjectSnapshot FindNested(GrimoireObjectRef stub)
         {
-            if (stub == null || _nestedSnapshots == null)
+            var nestedSnapshots = NestedSnapshots;
+            if (stub == null || nestedSnapshots == null)
             {
                 return null;
             }
 
-            for (var i = 0; i < _nestedSnapshots.Count; i++)
+            for (var i = 0; i < nestedSnapshots.Count; i++)
             {
-                var nested = _nestedSnapshots[i];
+                var nested = nestedSnapshots[i];
                 if (nested != null && nested.Matches(stub))
                 {
                     return nested;
@@ -811,28 +883,15 @@ namespace Grimoire.PluginV2
 
         private void PruneNestedSnapshots()
         {
-            if (_nestedSnapshots == null || _nestedSnapshots.Count == 0)
-            {
-                return;
-            }
+            if ((_nestedSnapshots == null || _nestedSnapshots.Count == 0) &&
+                (_assetNested == null || _assetNested.Count == 0)) return;
 
             var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            _snapshot?.CollectReferenceKeys(keep);
-            if (keep.Count == 0)
-            {
-                _nestedSnapshots.Clear();
-                return;
-            }
-
-            for (var i = _nestedSnapshots.Count - 1; i >= 0; i--)
-            {
-                var nested = _nestedSnapshots[i];
-                if (nested == null
-                    || (!keep.Contains(nested.ObjectId) && !keep.Contains(nested.ObjectKey)))
-                {
-                    _nestedSnapshots.RemoveAt(i);
-                }
-            }
+            ApiSnapshot?.CollectReferenceKeys(keep);
+            bool Unused(GrimoireObjectSnapshot nested) => nested == null ||
+                (!keep.Contains(nested.ObjectId) && !keep.Contains(nested.ObjectKey));
+            _nestedSnapshots?.RemoveAll(Unused);
+            _assetNested?.RemoveAll(Unused);
         }
 
 #if UNITY_EDITOR

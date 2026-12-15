@@ -33,6 +33,7 @@ namespace Grimoire.PluginV2.Editor
             public Kind Type;
             public Revision Revision;
             public ObjectSummary Object;
+            public GrimoireObjectAsset ObjectAsset;
             public DialogSummary Dialog;
             public VariableResource Variable;
             public GrimoireVariable CachedVariable;
@@ -62,6 +63,7 @@ namespace Grimoire.PluginV2.Editor
         private Dictionary<string, GrimoireDialogAsset> _imported =
             new Dictionary<string, GrimoireDialogAsset>(StringComparer.Ordinal);
 
+        private List<GrimoireObjectAsset> _objectAssets = new List<GrimoireObjectAsset>();
         private GrimoireVariableLibrary _cachedVariables;
         private bool _remoteVariablesLoaded;
         private bool _objectsLoading;
@@ -74,6 +76,9 @@ namespace Grimoire.PluginV2.Editor
         private bool _canPullItem;
         private bool _binding;
         private GameObject _bindTarget;
+        private string _bindTitle;
+        internal event Action<GameObject> SceneBindingChanged;
+        internal event Action<GrimoireObjectLink> SceneObjectLinkChanged;
         private string _objectError;
         private string _dialogError;
         private string _variableError;
@@ -526,8 +531,7 @@ namespace Grimoire.PluginV2.Editor
             _folderError = null;
             _detailError = null;
             _detailFailedId = null;
-            _bindMessage = null;
-            _bindItemId = null;
+            ClearFinishedBinding();
             _message = null;
             _objectsLoading = false;
             _dialogsLoading = false;
@@ -538,7 +542,7 @@ namespace Grimoire.PluginV2.Editor
 
             if (!GrimoireSettings.IsConfigured)
             {
-                _message = "Sign in and choose a game in Grimoire to load objects, dialogs and variables.";
+                _message = "Sign in and choose a game to sync content from Grimoire.";
                 RenderItems();
                 return;
             }
@@ -771,6 +775,7 @@ namespace Grimoire.PluginV2.Editor
         {
             if (!IsPicker) GrimoireGameEngineDirtyTracker.CollectSceneLinks(_sceneLinks);
             _imported = GrimoireDialogImporter.FindAllImported();
+            _objectAssets = GrimoireObjectImporter.FindAll(GrimoireSettings.GameId).ToList();
             _cachedVariables = GrimoireVariableSync.FindLibrary();
             if (_cachedVariables != null &&
                 !string.Equals(_cachedVariables.GameId, GrimoireSettings.GameId, StringComparison.Ordinal))
@@ -784,15 +789,24 @@ namespace Grimoire.PluginV2.Editor
             _items.Clear();
             var gameId = GrimoireSettings.GameId;
             var dialogIds = new HashSet<string>(StringComparer.Ordinal);
-            var linksByTarget = _sceneLinks.Where(link => link != null).ToLookup(link =>
+            var linksByTarget = _sceneLinks.Where(link => link != null && (!link.ObjectAsset || link.ObjectAsset.GameId == gameId)).ToLookup(link =>
                 !string.IsNullOrEmpty(link.CachedObjectId) ? "id:" + link.CachedObjectId : "key:" + link.ObjectKey,
                 StringComparer.OrdinalIgnoreCase);
 
+            var localObjects = _objectAssets.ToLookup(asset => asset.ObjectId, StringComparer.OrdinalIgnoreCase);
+            var listedObjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var summary in _objects.GroupBy(item => item.id).Select(group => group.Last()))
             {
                 var links = linksByTarget["id:" + summary.id].AsEnumerable();
                 if (!string.IsNullOrEmpty(summary.code_id)) links = links.Concat(linksByTarget["key:" + summary.code_id]);
-                var revision = GrimoireSyncChanges.ObjectRevision(summary, links);
+                listedObjects.Add(summary.id);
+                var objectAsset = localObjects[summary.id].FirstOrDefault(asset => asset.GameId == gameId);
+                var revision = GrimoireSyncChanges.CompareRevision(objectAsset, objectAsset?.UpdatedAt, summary.updated_at);
+                if (revision == Revision.Current)
+                {
+                    var linkRevision = GrimoireSyncChanges.ObjectRevision(summary, links);
+                    if (linkRevision != Revision.Untracked) revision = linkRevision;
+                }
                 _items.Add(new Item
                 {
                     Id = "object:" + summary.id,
@@ -801,10 +815,28 @@ namespace Grimoire.PluginV2.Editor
                     Folder = ResolveFolder("Objects", summary.folder),
                     Revision = revision,
                     Status = RevisionLabel(revision, Display(summary.status, "Grimoire")),
-                    Source = "Grimoire API",
+                    Source = objectAsset ? "Grimoire + local asset" : "Grimoire API",
+                    ObjectAsset = objectAsset,
                     Summary = Display(summary.template?.name, summary.type, "Object"),
                     Type = Kind.Object,
                     Object = summary,
+                });
+            }
+
+            foreach (var asset in _objectAssets.Where(a => !listedObjects.Contains(a.ObjectId)))
+            {
+                _items.Add(new Item
+                {
+                    Id = string.IsNullOrEmpty(gameId) ? $"object:{asset.GameId}:{asset.ObjectId}" : "object:" + asset.ObjectId,
+                    Name = Display(asset.DisplayName, asset.ObjectKey, asset.ObjectId),
+                    Key = Display(asset.ObjectKey, asset.ObjectId),
+                    Folder = Folder("Objects", "Imported assets"),
+                    Status = "Local asset",
+                    Source = "Imported object asset",
+                    Type = Kind.Object,
+                    ObjectAsset = asset,
+                    Object = new ObjectSummary { id = asset.ObjectId, game_id = asset.GameId, code_id = asset.ObjectKey,
+                        name = asset.DisplayName, updated_at = asset.UpdatedAt },
                 });
             }
 
@@ -1174,8 +1206,7 @@ namespace Grimoire.PluginV2.Editor
             _detailError = null;
             _detailFailedId = null;
             _detailLoading = false;
-            _bindMessage = null;
-            _bindItemId = null;
+            ClearFinishedBinding();
             RenderDetail();
             LoadSelectedDetail();
         }
@@ -1183,7 +1214,7 @@ namespace Grimoire.PluginV2.Editor
         private void OnItemsChosen(IEnumerable<object> selection)
         {
             var item = selection.OfType<Item>().FirstOrDefault();
-            if (item != null && IsPicker) Pick(item);
+            if (item != null && IsPicker && (item.Type != Kind.Object || item.ObjectAsset)) Pick(item);
         }
 
         private Item SelectedItem() => _items.FirstOrDefault(item => item.Id == _selectedId);
@@ -1214,7 +1245,7 @@ namespace Grimoire.PluginV2.Editor
             var actions = Row("actions");
             if (IsPicker)
             {
-                var canPick = item.Type != Kind.Dialog || item.Asset != null;
+                var canPick = item.Type == Kind.Object ? item.ObjectAsset != null : item.Type != Kind.Dialog || item.Asset != null;
                 var pick = new Button(() => Pick(item)) { text = canPick ? "Use selection" : "Import to use" };
                 pick.AddToClassList("primary");
                 pick.SetEnabled(canPick);
@@ -1224,9 +1255,11 @@ namespace Grimoire.PluginV2.Editor
             {
                 actions.Add(new Button(() => EditorGUIUtility.PingObject(item.Asset)) { text = "Ping asset" });
             }
-            if (!IsPicker && item.Object != null && item.Revision != Revision.Untracked)
+            if (item.ObjectAsset)
+                actions.Add(new Button(() => EditorGUIUtility.PingObject(item.ObjectAsset)) { text = "Ping asset" });
+            if (item.Object != null && item.Revision != Revision.Untracked)
             {
-                var sync = new Button(() => SyncItem(item)) { text = "Sync object in open scenes" };
+                var sync = new Button(() => SyncItem(item)) { text = item.ObjectAsset ? "Update imported object" : "Import object into project" };
                 sync.SetEnabled(GrimoireContentSync.CanPull);
                 actions.Add(sync);
             }
@@ -1258,10 +1291,11 @@ namespace Grimoire.PluginV2.Editor
 
         private void RenderObject(Item item)
         {
-            if (item.Object == null || !_objectDetails.TryGetValue(item.Object.id, out var document)) return;
-            var snapshot = GrimoireObjectSnapshotMapper.FromDocument(document);
+            if (item.Object == null) return;
+            _objectDetails.TryGetValue(item.Object.id, out var document);
+            var snapshot = document != null ? GrimoireObjectSnapshotMapper.FromDocument(document) : item.ObjectAsset?.Snapshot;
             if (snapshot == null) return;
-            RenderObjectFunctions(document.logic);
+            RenderObjectFunctions(snapshot.Logic);
             string section = null;
             foreach (var field in snapshot.Fields)
             {
@@ -1330,11 +1364,11 @@ namespace Grimoire.PluginV2.Editor
                     : $"'{target.name}' is unlinked. Binding will use its existing Object Link component.");
 
             var actions = Row("actions");
-            var boundToSelection = link != null && link.CachedObjectId == item.Object.id &&
+            var boundToSelection = link != null && link.ObjectAsset == item.ObjectAsset && link.CachedObjectId == item.Object.id &&
                 link.ApiSnapshot?.ObjectId == item.Object.id && link.ObjectKey == (item.Object.code_id ?? "");
             if (!boundToSelection)
             {
-                var bind = new Button(() => ChangeSceneBinding(target, item, remove: false))
+                var bind = new Button(() => ChangeSceneBinding(target, item))
                 {
                     text = link == null ? $"Bind to selected: {target.name}" :
                         link.IsLinked ? $"Relink to {item.Name}" : $"Link to {item.Name}",
@@ -1342,28 +1376,47 @@ namespace Grimoire.PluginV2.Editor
                 };
                 bind.AddToClassList("primary");
                 bind.AddToClassList("bind-button");
-                bind.SetEnabled(!_binding && GrimoireContentSync.CanPull);
+                bind.SetEnabled(CanChangeSceneBinding && item.ObjectAsset != null);
                 actions.Add(bind);
             }
             if (link != null)
             {
-                var dependency = ComponentRequiringLink(link);
-                var remove = new Button(() => ChangeSceneBinding(target, item, remove: true))
-                {
-                    text = dependency == null ? "Remove Object Link" : "Unlink",
-                    tooltip = dependency == null ? $"Remove the Object Link component from '{target.name}'."
-                        : $"Clear the connection. {dependency.GetType().Name} requires this component.",
-                };
+                var remove = CreateUnlinkButton(link, item.Id);
                 remove.AddToClassList("bind-button");
-                remove.SetEnabled(!_binding && !GrimoireGameEngineSync.IsPlayModeBlocked &&
-                    !GrimoireContentSync.IsRunning && !GrimoireContentSync.IsSyncingItem &&
-                    (dependency == null || !string.IsNullOrEmpty(current) || link.HasSnapshot));
                 actions.Add(remove);
             }
             _detailContent.Add(actions);
             if (_bindTarget == target && _bindItemId == item.Id && !string.IsNullOrEmpty(_bindMessage))
                 _bindStatus = DetailLabel(_bindMessage, "info-box");
         }
+
+        internal Button CreateUnlinkButton(GrimoireObjectLink link, string libraryItemId = null)
+        {
+            var target = link.gameObject;
+            var dependency = ComponentRequiringLink(link);
+            var button = new Button(() =>
+            {
+                if (link != null) ChangeSceneBinding(target, null, libraryItemId);
+            })
+            {
+                text = libraryItemId != null && dependency == null ? "Remove Object Link" : "Unlink",
+                tooltip = dependency == null ? $"Remove the Grimoire Object Link from '{target.name}'."
+                    : $"Clear the binding and keep the Object Link required by {dependency.GetType().Name}.",
+            };
+            void UpdateAvailability() => button.SetEnabled(CanChangeSceneBinding && link != null &&
+                IsSceneTarget(target) && (dependency == null || link.IsLinked || link.HasSnapshot));
+            button.RegisterCallback<AttachToPanelEvent>(_ =>
+            {
+                GrimoireContentSync.Changed += UpdateAvailability;
+                UpdateAvailability();
+            });
+            button.RegisterCallback<DetachFromPanelEvent>(_ => GrimoireContentSync.Changed -= UpdateAvailability);
+            UpdateAvailability();
+            return button;
+        }
+
+        private bool CanChangeSceneBinding => !_binding && !GrimoireGameEngineSync.IsPlayModeBlocked &&
+            !GrimoireContentSync.IsRunning && !GrimoireContentSync.IsSyncingItem;
 
         private static bool IsSceneTarget(GameObject target) => target != null && target.scene.IsValid() &&
             target.scene.isLoaded && !EditorUtility.IsPersistent(target) &&
@@ -1386,15 +1439,29 @@ namespace Grimoire.PluginV2.Editor
 
         internal string SceneBindingMessageFor(GameObject target) => _bindTarget == target ? _bindMessage : null;
 
-        private async void ChangeSceneBinding(GameObject target, Item item, bool remove, Action bindingChanged = null)
+        internal string ActiveSceneBindingFor(GameObject target) => _binding && _bindTarget == target ? _bindTitle : null;
+
+        internal void ClearFinishedBinding()
         {
-            if (_binding || !IsSceneTarget(target) || target != Selection.activeGameObject ||
-                GrimoireGameEngineSync.IsPlayModeBlocked || GrimoireContentSync.IsRunning || GrimoireContentSync.IsSyncingItem) return;
+            if (_binding) return;
+            _bindMessage = null;
+            _bindItemId = null;
+        }
+
+        private void ReportBindingProgress(string message)
+        {
+            _bindMessage = message;
+            if (_bindStatus != null) _bindStatus.text = message;
+            SceneBindingChanged?.Invoke(_bindTarget);
+        }
+
+        private async void ChangeSceneBinding(GameObject target, Item item, string libraryItemId = null)
+        {
+            if (!CanChangeSceneBinding || !IsSceneTarget(target) || target != Selection.activeGameObject) return;
+            var remove = item == null;
             var link = target.GetComponent<GrimoireObjectLink>();
             if (remove && link == null) return;
-            var hadLink = link != null;
             var previous = GrimoireGameEngineSync.CaptureIdentity(link);
-            var originalId = previous.ObjectId;
             var originalKey = link != null ? link.ObjectKey : null;
             if (link != null && link.IsLinked && string.IsNullOrEmpty(previous.ObjectId))
             {
@@ -1406,17 +1473,18 @@ namespace Grimoire.PluginV2.Editor
 
             var context = GrimoireContentSync.CurrentContext();
             var gameId = GrimoireSettings.GameId;
+            if (!remove && (!item.ObjectAsset || (!string.IsNullOrEmpty(gameId) && item.ObjectAsset.GameId != gameId))) return;
             var syncStarted = GrimoireContentSync.BeginItemSync();
-            if (!remove && !syncStarted) return;
             _binding = true;
             _bindTarget = target;
-            _bindItemId = item.Id;
-            _bindMessage = remove ? $"Removing the link from '{target.name}'…" : $"Linking '{target.name}' to '{item.Name}'…";
-            RenderDetail();
+            _bindItemId = item?.Id ?? libraryItemId;
+            _bindTitle = remove ? $"Unlinking {target.name}…" : $"Linking to {item.Name}…";
             string localResult = null;
             try
             {
-                bindingChanged?.Invoke();
+                _bindMessage = remove ? $"Removing the link from '{target.name}'…" : $"Linking '{target.name}' to '{item.Name}'…";
+                SceneBindingChanged?.Invoke(target);
+                RenderDetail();
                 if (remove)
                 {
                     var kept = RemoveSceneLink(link);
@@ -1424,39 +1492,21 @@ namespace Grimoire.PluginV2.Editor
                 }
                 else
                 {
-                    if (!await GrimoireAuthSession.EnsureFreshTokenAsync() || !GrimoireContentSync.CanApply(context))
-                    {
-                        _bindMessage = "Sign in to the selected workspace and try again.";
-                        return;
-                    }
-                    var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(gameId, item.Object.id,
-                        progress: message =>
-                        {
-                            _bindMessage = message;
-                            if (_bindStatus != null) _bindStatus.text = message;
-                        });
-                    if (!loaded.Success)
-                    {
-                        _bindMessage = $"Could not load '{item.Name}': {loaded.Error}";
-                        return;
-                    }
-                    if (!IsSceneTarget(target) || !GrimoireContentSync.CanApply(context) ||
-                        (hadLink && link == null) || target.GetComponent<GrimoireObjectLink>() != link ||
-                        (link != null && (link.ObjectKey != originalKey || link.CachedObjectId != originalId)))
-                    {
-                        _bindMessage = "The scene link or workspace changed. Select the object and try again.";
-                        return;
-                    }
-                    link = ApplySceneBinding(target, loaded.Data);
-                    GrimoireObjectKeyResolver.RememberSummary(gameId, loaded.Data.Source.@object);
+                    link = ApplySceneBinding(target, item.ObjectAsset);
+                    GrimoireObjectKeyResolver.RememberSummary(item.ObjectAsset.GameId, item.Object);
                     _bindMessage = $"Linked '{target.name}' to '{item.Name}'.";
                 }
 
                 localResult = _bindMessage;
-                _bindMessage = localResult + " Syncing scene binding with Grimoire…";
+                SceneObjectLinkChanged?.Invoke(link);
+                if (!GrimoireContentSync.CanApply(context))
+                {
+                    _bindMessage = localResult + " Scene registration requires a connection to Grimoire.";
+                    return;
+                }
+                ReportBindingProgress(localResult + " Syncing scene binding with Grimoire…");
                 if (_active) RenderDetail();
-                if (_active && target != null && target == Selection.activeGameObject) bindingChanged?.Invoke();
-                if (!string.IsNullOrEmpty(previous.ObjectId) &&
+                if (previous.GameId == gameId && !string.IsNullOrEmpty(previous.ObjectId) &&
                     (remove || !string.Equals(previous.ObjectId, item.Object.id, StringComparison.OrdinalIgnoreCase)))
                 {
                     var removed = await GrimoireGameEngineSync.RemoveAsync(null, previous);
@@ -1481,21 +1531,22 @@ namespace Grimoire.PluginV2.Editor
                 _binding = false;
                 if (syncStarted) GrimoireContentSync.EndItemSync();
                 if (_active) RenderDetail();
-                if (_active && target != null && target == Selection.activeGameObject) bindingChanged?.Invoke();
+                SceneBindingChanged?.Invoke(target);
             }
         }
 
-        internal static GrimoireObjectLink ApplySceneBinding(GameObject target, GrimoireLocalizedObjectLoader.LoadedObject loaded)
+        internal static GrimoireObjectLink ApplySceneBinding(GameObject target, GrimoireObjectAsset asset)
         {
-            var summary = loaded.Source.@object;
             var link = target.GetComponent<GrimoireObjectLink>();
             if (link == null) link = Undo.AddComponent<GrimoireObjectLink>(target);
-            var sameObject = GrimoireSyncEverything.MatchesObject(link, summary);
+            var sameObject = link.ObjectAsset ? link.ObjectAsset == asset :
+                !string.IsNullOrEmpty(link.CachedObjectId) ? link.CachedObjectId == asset.ObjectId :
+                link.HasKey && string.Equals(link.ObjectKey, asset.ObjectKey, StringComparison.OrdinalIgnoreCase);
             Undo.RecordObject(link, "Bind Grimoire object");
             if (!sameObject) ClearSceneBinding(link);
-            link.ObjectKey = summary.code_id ?? "";
-            link.CachedObjectId = summary.id;
-            GrimoireLinkedFieldStore.ApplyLoadedObject(link, loaded, sameObject);
+            link.BindAsset(asset, sameObject);
+            EditorUtility.SetDirty(link);
+            GrimoireLinkedFieldStore.NotifyExternalChange();
             PrefabUtility.RecordPrefabInstancePropertyModifications(link);
             GrimoireDialogObjectResolver.InvalidateSceneScan();
             GrimoireObjectCache.NotifyUpdated();
@@ -1735,7 +1786,7 @@ namespace Grimoire.PluginV2.Editor
             var item = SelectedItem();
             if (item == null || !GrimoireSettings.IsConfigured || _detailLoading ||
                 item.Id == _detailFailedId) return;
-            var isObject = item.Type == Kind.Object && item.Object != null &&
+            var isObject = item.Type == Kind.Object && item.Object != null && !item.ObjectAsset &&
                 !_objectDetails.ContainsKey(item.Object.id);
             var isDialog = item.Type == Kind.Dialog && item.Dialog != null &&
                 !_dialogDetails.ContainsKey(item.Dialog.id);
@@ -1840,7 +1891,7 @@ namespace Grimoire.PluginV2.Editor
                         if (index >= 0) _variables[index] = variable.Data;
                         break;
                     case Kind.Object:
-                        var obj = await GrimoireSyncEverything.SyncSceneObjectAsync(gameId, item.Object);
+                        var obj = await GrimoireSyncEverything.SyncObjectAsync(gameId, item.Object);
                         if (!obj.Success) throw new InvalidOperationException(DescribeError("Object", obj.Error, obj.HttpStatus));
                         item.Object.updated_at = obj.Data.@object.updated_at;
                         if (context == GrimoireContentSync.CurrentContext())

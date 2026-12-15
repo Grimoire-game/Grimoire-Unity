@@ -120,6 +120,8 @@ namespace Grimoire.PluginV2
             !_readOnly &&
             !string.Equals(_localValue ?? "", _grimoireValue ?? "", StringComparison.Ordinal);
 
+        internal GrimoireLinkedField Copy() => (GrimoireLinkedField)MemberwiseClone();
+
         public string DisplayLabel => string.IsNullOrEmpty(_label) ? _fieldId : _label;
     }
 }

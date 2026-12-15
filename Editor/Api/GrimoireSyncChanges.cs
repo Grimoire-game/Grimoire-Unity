@@ -104,8 +104,7 @@ namespace Grimoire.PluginV2.Editor
                 foreach (var obj in Objects)
                 {
                     if (Stop($"Syncing object '{obj.name}'…")) return result;
-                    var synced = await GrimoireSyncEverything.SyncSceneObjectAsync(gameId, obj, catalog, availableDialogs,
-                        link => LinkRevision(obj, link) != Revision.Current);
+                    var synced = await GrimoireSyncEverything.SyncObjectAsync(gameId, obj, catalog, availableDialogs);
                     if (synced.Success) summary.Objects++;
                     else summary.Errors.Add($"Object '{obj.name}': {synced.Error}");
                     processed++;

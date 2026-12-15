@@ -84,6 +84,7 @@ namespace Grimoire.PluginV2.Editor
                     "missing_credentials");
             }
 
+            var context = GrimoireContentSync.CurrentContext();
             var summary = new Summary();
             var gameId = GrimoireSettings.GameId;
 
@@ -206,6 +207,25 @@ namespace Grimoire.PluginV2.Editor
                 }
             }
 
+            bool Stopped() => !GrimoireContentSync.CanApply(context);
+            var listedObjects = await GrimoireObjectImporter.ListAllAsync(
+                (limit, offset) => GrimoireApiClient.ListObjectsAsync(gameId, limit: limit, offset: offset), Stopped);
+            if (listedObjects.Success)
+            {
+                var importedObjects = await GrimoireObjectImporter.ImportAsync(gameId, listedObjects.Data,
+                    id => GrimoireLocalizedObjectLoader.LoadAsync(gameId, id, catalog, includeLogic: true, syncedDialogs: syncedDialogs),
+                    (message, fraction) => Stopped() || Cancelled(progress, message, 0.4f + 0.4f * fraction, summary),
+                    error => AddFailure(summary, "Import", error), summary.Warnings.Add);
+                summary.Objects = importedObjects.Count;
+            }
+            else if (!Stopped()) AddFailure(summary, "Listing objects", listedObjects.Error);
+            if (Stopped() || summary.Cancelled)
+            {
+                summary.Cancelled = true;
+                Finish(summary);
+                return ApiResult<Summary>.Ok(summary);
+            }
+
             var openedScenes = OpenUnloadedProjectScenes(summary);
             var textLinks = CollectTextLinks();
             for (var i = 0; i < textLinks.Count; i++)
@@ -214,7 +234,7 @@ namespace Grimoire.PluginV2.Editor
                 if (Cancelled(
                         progress,
                         $"Updating text link {i + 1}/{textLinks.Count}: {link.TextCode}",
-                        Portion(0.4f, 0.15f, i, textLinks.Count),
+                        Portion(0.8f, 0.08f, i, textLinks.Count),
                         summary))
                 {
                     SaveAndClose(openedScenes, summary);
@@ -238,101 +258,26 @@ namespace Grimoire.PluginV2.Editor
             }
 
             var objectLinks = CollectObjectLinks();
-            var objectCache =
-                new Dictionary<string, GrimoireLocalizedObjectLoader.LoadedObject>(
-                    StringComparer.OrdinalIgnoreCase);
+            var assets = GrimoireObjectImporter.FindAll(gameId).ToDictionary(a => a.ObjectId, StringComparer.OrdinalIgnoreCase);
+            var byKey = assets.Values.Where(a => !string.IsNullOrEmpty(a.ObjectKey))
+                .ToLookup(a => a.ObjectKey, StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < objectLinks.Count; i++)
             {
                 var link = objectLinks[i];
-                if (link == null || !link.IsLinked) continue;
-                var objectKey = link.ObjectKey;
-                if (Cancelled(
-                        progress,
-                        $"Updating object {i + 1}/{objectLinks.Count}: {(link.HasKey ? objectKey : link.CachedObjectId)}",
-                        Portion(0.55f, 0.4f, i, objectLinks.Count),
-                        summary))
+                if (Cancelled(progress, $"Updating scene link {i + 1}/{objectLinks.Count}…",
+                    Portion(0.88f, 0.08f, i, objectLinks.Count), summary)) break;
+                if (link == null || (link.ObjectAsset && link.ObjectAsset.GameId != gameId)) continue;
+                GrimoireObjectAsset asset;
+                var id = string.IsNullOrEmpty(link.CachedObjectId) ? link.ApiSnapshot?.ObjectId : link.CachedObjectId;
+                if (string.IsNullOrEmpty(id)) asset = byKey[link.ObjectKey].FirstOrDefault();
+                else assets.TryGetValue(id, out asset);
+                if (!asset)
                 {
-                    SaveAndClose(openedScenes, summary);
-                    Finish(summary);
-                    return ApiResult<Summary>.Ok(summary);
-                }
-
-                var objectId = link.CachedObjectId;
-                if (string.IsNullOrWhiteSpace(objectId))
-                {
-                    var resolved = await GrimoireObjectKeyResolver.ResolveAsync(
-                        gameId, objectKey);
-                    if (link == null || link.ObjectKey != objectKey || link.CachedObjectId != objectId) continue;
-                    if (!resolved.Success)
-                    {
-                        AddFailure(summary, $"Object '{link.ObjectKey}'", resolved.Error);
-                        continue;
-                    }
-
-                    objectId = resolved.Data;
-                    link.CachedObjectId = objectId;
-                    EditorUtility.SetDirty(link);
-                }
-
-                var refreshed = await LoadObjectCached(
-                    gameId, objectId, catalog, objectCache, syncedDialogs);
-                if (link == null || link.CachedObjectId != objectId) continue;
-                if (!refreshed.Success)
-                {
-                    AddFailure(summary, $"Object '{link.ObjectKey}'", refreshed.Error);
+                    AddFailure(summary, $"Object link '{link.ObjectKey}'", "Object was not imported.");
                     continue;
                 }
-
-                GrimoireLinkedFieldStore.ApplyLoadedObject(link, refreshed.Data, preserveLocalEdits: true, clone: true);
-                if (refreshed.Data.Source?.@object != null)
-                {
-                    GrimoireObjectKeyResolver.RememberSummary(
-                        gameId, refreshed.Data.Source.@object);
-                }
-
-                summary.Objects++;
-                foreach (var reference in link.ApiSnapshot.CollectObjectReferences())
-                {
-                    var nestedId = reference.Id;
-                    if (string.IsNullOrEmpty(nestedId) && reference.HasKey)
-                    {
-                        var resolved = await GrimoireObjectKeyResolver.ResolveAsync(
-                            gameId, reference.CodeId);
-                        if (link == null || link.CachedObjectId != objectId) break;
-                        if (!resolved.Success)
-                        {
-                            AddFailure(
-                                summary,
-                                $"Nested object '{reference.CodeId}'",
-                                resolved.Error);
-                            continue;
-                        }
-
-                        nestedId = resolved.Data;
-                    }
-
-                    if (string.IsNullOrEmpty(nestedId) ||
-                        string.Equals(
-                            nestedId,
-                            link.ApiSnapshot.ObjectId,
-                            StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    var nested = await LoadObjectCached(
-                        gameId, nestedId, catalog, objectCache, syncedDialogs);
-                    if (link == null || link.CachedObjectId != objectId) break;
-                    if (nested.Success)
-                    {
-                        link.RememberNestedSnapshot(GrimoireLinkedFieldStore.CloneSnapshot(nested.Data.Snapshot));
-                        summary.NestedObjects++;
-                    }
-                    else
-                    {
-                        AddFailure(summary, $"Nested object '{nestedId}'", nested.Error);
-                    }
-                }
+                ApplyImportedAsset(link, asset);
+                summary.NestedObjects += asset.References.Count;
             }
 
             SaveAndClose(openedScenes, summary);
@@ -342,76 +287,45 @@ namespace Grimoire.PluginV2.Editor
             return ApiResult<Summary>.Ok(summary);
         }
 
-        private static async Task<ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>>
-            LoadObjectCached(
-                string gameId,
-                string objectId,
-                GrimoireTranslationCatalog catalog,
-                Dictionary<string, GrimoireLocalizedObjectLoader.LoadedObject> cache,
-                Dictionary<string, GrimoireDialogAsset> syncedDialogs)
+        internal static void ApplyImportedAsset(GrimoireObjectLink link, GrimoireObjectAsset asset)
         {
-            if (string.IsNullOrEmpty(objectId))
-            {
-                return ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Fail(
-                    "The object has no id.", "missing_parameter");
-            }
-
-            if (cache.TryGetValue(objectId, out var cached))
-            {
-                return ApiResult<GrimoireLocalizedObjectLoader.LoadedObject>.Ok(cached);
-            }
-
-            var loaded = await GrimoireLocalizedObjectLoader.LoadAsync(
-                gameId, objectId, catalog, includeLogic: true, syncedDialogs: syncedDialogs);
-            if (loaded.Success)
-            {
-                cache[objectId] = loaded.Data;
-            }
-
-            return loaded;
+            Undo.RecordObject(link, "Sync Grimoire object");
+            link.BindAsset(asset, preserveLocalEdits: true);
+            EditorUtility.SetDirty(link);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(link);
         }
 
         internal static bool MatchesObject(GrimoireObjectLink link, ObjectSummary item)
         {
-            if (link == null || item == null || string.IsNullOrEmpty(item.id)) return false;
+            if (link == null || item == null || string.IsNullOrEmpty(item.id) ||
+                (link.ObjectAsset && !string.IsNullOrEmpty(item.game_id) && item.game_id != link.ObjectAsset.GameId)) return false;
             return !string.IsNullOrEmpty(link.CachedObjectId)
                 ? string.Equals(link.CachedObjectId, item.id, StringComparison.OrdinalIgnoreCase)
                 : link.HasKey && string.Equals(link.ObjectKey, item.code_id, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static async Task<ApiResult<ObjectViewDocument>> SyncSceneObjectAsync(string gameId, ObjectSummary item,
-            GrimoireTranslationCatalog catalog = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null,
-            Predicate<GrimoireObjectLink> includeLink = null)
+        internal static async Task<ApiResult<ObjectViewDocument>> SyncObjectAsync(string gameId, ObjectSummary item,
+            GrimoireTranslationCatalog catalog = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null)
         {
             var context = GrimoireContentSync.CurrentContext();
             if (!await GrimoireAuthSession.EnsureFreshTokenAsync())
                 return ApiResult<ObjectViewDocument>.Fail("Your Grimoire session has expired. Sign in again.");
-            var links = new List<GrimoireObjectLink>();
-            GrimoireGameEngineDirtyTracker.CollectSceneLinks(links);
-            bool IsTarget(GrimoireObjectLink link) => MatchesObject(link, item) && (includeLink == null || includeLink(link));
-            var targets = links.Where(IsTarget).ToList();
-            if (targets.Count == 0) return ApiResult<ObjectViewDocument>.Fail("No matching links in open scenes.");
-
-            var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(gameId, item.id, catalog,
-                syncedDialogs: syncedDialogs);
-            if (!loaded.Success)
-                return ApiResult<ObjectViewDocument>.Fail(loaded.Error, loaded.Code, loaded.HttpStatus);
+            var imported = await GrimoireObjectImporter.ImportOneAsync(gameId, item, catalog, syncedDialogs);
+            if (!imported.Success) return imported;
             if (!GrimoireContentSync.CanApply(context))
                 return ApiResult<ObjectViewDocument>.Fail("The workspace or editor mode changed during sync.");
-            targets.RemoveAll(link => !IsTarget(link) || !link.gameObject.scene.isLoaded);
-            if (targets.Count == 0) return ApiResult<ObjectViewDocument>.Fail("The scene links changed during sync.");
-
-            foreach (var link in targets)
+            var asset = GrimoireObjectImporter.FindAll(gameId).First(a => a.ObjectId == item.id);
+            var links = new List<GrimoireObjectLink>();
+            GrimoireGameEngineDirtyTracker.CollectSceneLinks(links);
+            foreach (var link in links)
             {
-                Undo.RecordObject(link, "Sync Grimoire object");
-                link.CachedObjectId = item.id;
-                GrimoireLinkedFieldStore.ApplyLoadedObject(link, loaded.Data, preserveLocalEdits: true, clone: true);
-                PrefabUtility.RecordPrefabInstancePropertyModifications(link);
-                GrimoireObjectCache.Register(link);
+                if (link == null || (link.ObjectAsset && link.ObjectAsset.GameId != gameId)) continue;
+                if (MatchesObject(link, item)) ApplyImportedAsset(link, asset);
+                else if (link.ObjectAsset) GrimoireObjectCache.Register(link);
             }
             GrimoireObjectCache.NotifyUpdated();
-            GrimoireObjectKeyResolver.RememberSummary(gameId, loaded.Data.Source.@object);
-            return ApiResult<ObjectViewDocument>.Ok(loaded.Data.Source);
+            GrimoireObjectKeyResolver.RememberSummary(gameId, imported.Data.@object);
+            return imported;
         }
 
         private static void Finish(Summary summary)

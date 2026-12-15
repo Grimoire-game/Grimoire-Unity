@@ -77,7 +77,7 @@ namespace Grimoire.PluginV2.Editor
 
             return new LinkIdentity
             {
-                GameId = GrimoireSettings.GameId,
+                GameId = link.ObjectAsset ? link.ObjectAsset.GameId : GrimoireSettings.GameId,
                 ObjectId = link.CachedObjectId ?? "",
                 EngineInstanceId = GetEngineInstanceId(link.gameObject),
                 Scene = GetSceneName(link.gameObject),

@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Threading.Tasks;
 using Grimoire.PluginV2.Internal;
@@ -81,29 +82,34 @@ namespace Grimoire.PluginV2.Editor
             EditorGUIUtility.PingObject(go);
             GrimoireDialogObjectResolver.InvalidateSceneScan();
 
-            if (!GrimoireSettings.IsConfigured)
+            var gameId = GrimoireSettings.GameId;
+            var candidates = GrimoireObjectImporter.FindAll(gameId).Where(a => !string.IsNullOrEmpty(requirement.objectId)
+                ? a.ObjectId == requirement.objectId : a.ObjectKey == requirement.objectKey).Take(2).ToArray();
+            if (candidates.Length == 1)
             {
-                status?.Invoke($"Added '{go.name}'. Sign in (Window > Grimoire) and click Refresh on it to load its fields.");
-                return link;
+                GrimoireContentLibraryView.ApplySceneBinding(go, candidates[0]);
             }
-
-            status?.Invoke($"Loading fields of '{go.name}'...");
-            var refreshed = await GrimoireLinkedFieldStore.RefreshFromGrimoireAsync(link, preserveLocalEdits: false);
-            if (link == null)
+            else
             {
-                return null;
-            }
-
-            if (!refreshed.Success)
-            {
-                status?.Invoke($"Added '{go.name}', but its fields could not be loaded: {refreshed.Error}");
-                return link;
+                if (!GrimoireSettings.IsConfigured)
+                {
+                    status?.Invoke($"Added '{go.name}'. Select its game and sync the object to load its fields.");
+                    return link;
+                }
+                status?.Invoke($"Importing '{go.name}'…");
+                var refreshed = await GrimoireLinkedFieldStore.RefreshFromGrimoireAsync(link, preserveLocalEdits: false);
+                if (!link) return null;
+                if (!refreshed.Success)
+                {
+                    status?.Invoke($"Added '{go.name}', but its fields could not be loaded: {refreshed.Error}");
+                    return link;
+                }
             }
 
             GrimoireObjectCache.Register(link);
             GrimoireDialogObjectResolver.InvalidateSceneScan();
 
-            if (!GrimoireGameEngineSync.IsPlayModeBlocked)
+            if (GrimoireSettings.IsConfigured && !GrimoireGameEngineSync.IsPlayModeBlocked)
             {
                 var upsert = await GrimoireGameEngineSync.UpsertAsync(link);
                 if (link == null)

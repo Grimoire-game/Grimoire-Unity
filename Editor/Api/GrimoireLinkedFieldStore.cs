@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -70,12 +71,21 @@ namespace Grimoire.PluginV2.Editor
                 previousById[existing.FieldId] = existing;
             }
 
+            var next = EditableFieldTemplates(document);
+            foreach (var linked in next)
+                if (preserveLocalEdits && previousById.TryGetValue(linked.FieldId, out var previous) && previous.IsDeviated)
+                    linked.LocalValue = previous.LocalValue;
+
+            ApplySnapshot(link, document, localizedSnapshot, next);
+        }
+
+        internal static List<GrimoireLinkedField> EditableFieldTemplates(ObjectViewDocument document)
+        {
             var next = new List<GrimoireLinkedField>();
             foreach (var entry in CollectEditableFields(document))
             {
                 var field = entry.Field;
                 var buffer = GrimoireFieldSync.BufferFromField(field);
-                previousById.TryGetValue(field.id, out var prior);
 
                 var linked = new GrimoireLinkedField
                 {
@@ -89,14 +99,17 @@ namespace Grimoire.PluginV2.Editor
                     ReadOnly = field.hints != null && field.hints.read_only,
                     CharacterLimit = field.hints?.character_limit ?? 0,
                     GrimoireValue = buffer,
-                    LocalValue = preserveLocalEdits && prior != null && prior.IsDeviated
-                        ? prior.LocalValue
-                        : buffer,
+                    LocalValue = buffer,
                 };
 
                 next.Add(linked);
             }
+            return next;
+        }
 
+        private static void ApplySnapshot(GrimoireObjectLink link, ObjectViewDocument document,
+            GrimoireObjectSnapshot localizedSnapshot, List<GrimoireLinkedField> next)
+        {
             Undo.RecordObject(link, "Update Grimoire linked fields");
             link.ReplaceLinkedFields(next);
             var snapshot = localizedSnapshot ?? GrimoireObjectSnapshotMapper.FromDocument(document);
@@ -358,6 +371,25 @@ namespace Grimoire.PluginV2.Editor
                 objectId = resolved.Data;
                 link.CachedObjectId = objectId;
                 EditorUtility.SetDirty(link);
+            }
+
+            if (!EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                if (link.ObjectAsset && link.ObjectAsset.GameId != gameId)
+                    return ApiResult<ObjectViewDocument>.Fail("Select the game that owns the imported object.");
+                var imported = await GrimoireObjectImporter.ImportOneAsync(gameId,
+                    new ObjectSummary { id = objectId, code_id = link.ObjectKey }, catalog, null, progress);
+                if (!imported.Success) return imported;
+                if (!link || link.CachedObjectId != objectId || GrimoireSettings.GameId != gameId)
+                    return ApiResult<ObjectViewDocument>.Fail("The linked object changed during refresh.");
+                var asset = GrimoireObjectImporter.FindAll(gameId).First(a => a.ObjectId == objectId);
+                Undo.RecordObject(link, "Refresh Grimoire object");
+                link.BindAsset(asset, preserveLocalEdits);
+                EditorUtility.SetDirty(link);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(link);
+                NotifyChanged();
+                GrimoireObjectKeyResolver.RememberSummary(gameId, imported.Data.@object);
+                return imported;
             }
 
             var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(

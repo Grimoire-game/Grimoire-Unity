@@ -12,17 +12,16 @@ namespace Grimoire.PluginV2.Editor
     {
         private event Action SceneBindingChoicesChanged;
 
-        internal void ShowSceneBindingPicker(Rect anchor, GameObject target, Action bindingChanged)
+        internal void ShowSceneBindingPicker(Rect anchor, GameObject target)
         {
             if (IsSceneTarget(target))
-                UnityEditor.PopupWindow.Show(anchor, new SceneBindingPicker(this, target, anchor.width, bindingChanged));
+                UnityEditor.PopupWindow.Show(anchor, new SceneBindingPicker(this, target, anchor.width));
         }
 
         private sealed class SceneBindingPicker : PopupWindowContent
         {
             private readonly GrimoireContentLibraryView _library;
             private readonly GameObject _target;
-            private readonly Action _bindingChanged;
             private readonly string _context;
             private readonly float _width;
             private readonly List<Item> _matches = new List<Item>();
@@ -30,12 +29,10 @@ namespace Grimoire.PluginV2.Editor
             private ListView _list;
             private Label _status;
 
-            internal SceneBindingPicker(GrimoireContentLibraryView library, GameObject target,
-                float width, Action bindingChanged)
+            internal SceneBindingPicker(GrimoireContentLibraryView library, GameObject target, float width)
             {
                 _library = library;
                 _target = target;
-                _bindingChanged = bindingChanged;
                 _context = GrimoireContentSync.CurrentContext();
                 _width = Mathf.Clamp(width, 280f, 520f);
             }
@@ -120,8 +117,10 @@ namespace Grimoire.PluginV2.Editor
             {
                 var item = _matches[index];
                 row.userData = item;
+                var current = IsCurrentBinding(item);
+                row.SetEnabled(!current && item.ObjectAsset);
                 ((Label)row[0]).text = item.Name;
-                ((Label)row[1]).text = item.Key;
+                ((Label)row[1]).text = current ? item.Key + "  ·  Current binding" : item.ObjectAsset ? item.Key : item.Key + "  ·  Import first";
                 row.tooltip = item.Folder + " / " + item.Name + "\n" + item.Key;
             }
 
@@ -143,13 +142,13 @@ namespace Grimoire.PluginV2.Editor
                 if (index >= 0) _list.SetSelectionWithoutNotify(new[] { index });
                 else _list.ClearSelection();
 
-                _list.SetEnabled(GrimoireContentSync.CanPull);
+                _list.SetEnabled(_library.CanChangeSceneBinding);
                 var status = _library._objectError;
                 if (string.IsNullOrEmpty(status))
                 {
-                    if (!GrimoireSettings.IsConfigured) status = "Connect to a Grimoire game to bind an object.";
+                    if (!_library._items.Any(item => item.ObjectAsset) && !_library._objectsLoading) status = "Sync Grimoire objects to bind them here.";
                     else if (EditorApplication.isPlayingOrWillChangePlaymode) status = "Exit Play mode to bind an object.";
-                    else if (!GrimoireContentSync.CanPull) status = "Waiting for the current sync to finish…";
+                    else if (!_library.CanChangeSceneBinding) status = "Waiting for the current sync to finish…";
                     else if (_library._objectsLoading) status = "Loading objects…";
                     else if (_matches.Count == 0) status = _library._objects.Count == 0 && !string.IsNullOrEmpty(_library._message)
                         ? _library._message : "No matching objects.";
@@ -158,17 +157,17 @@ namespace Grimoire.PluginV2.Editor
                 _status.style.display = string.IsNullOrEmpty(status) ? DisplayStyle.None : DisplayStyle.Flex;
             }
 
+            private bool IsCurrentBinding(Item item) =>
+                item.ObjectAsset && _target.GetComponent<GrimoireObjectLink>()?.ObjectAsset == item.ObjectAsset;
+
             private void Choose(Item item)
             {
                 if (item == null || !_library._active || _target != Selection.activeGameObject ||
-                    !IsSceneTarget(_target) || !GrimoireContentSync.CanPull || !GrimoireContentSync.CanApply(_context))
+                    !IsSceneTarget(_target) || !item.ObjectAsset || !_library.CanChangeSceneBinding || _context != GrimoireContentSync.CurrentContext() ||
+                    IsCurrentBinding(item))
                     return;
-                var link = _target.GetComponent<GrimoireObjectLink>();
-                if (link == null || !link.IsLinked)
-                {
-                    editorWindow.Close();
-                    _library.ChangeSceneBinding(_target, item, remove: false, bindingChanged: _bindingChanged);
-                }
+                editorWindow.Close();
+                _library.ChangeSceneBinding(_target, item);
             }
         }
     }

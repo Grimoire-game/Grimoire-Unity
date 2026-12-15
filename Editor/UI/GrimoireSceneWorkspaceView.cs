@@ -33,13 +33,13 @@ namespace Grimoire.PluginV2.Editor
         private readonly HashSet<string> _kinds = new HashSet<string>();
         private readonly Func<GrimoireObjectLink, ObjectViewDocument> _documentFor;
         private readonly Action<int> _drawObjectTab;
-        private readonly Action _bindingChanged;
         private GrimoireContentLibraryView _library;
         private readonly Func<GrimoireObjectLink, string> _statusFor;
 
         private VisualElement _root;
         private VisualElement _groups;
         private VisualElement _detail;
+        private Label _bindingProgress;
         private ListView _list;
         private Label _summary;
         private Label _summaryTitle;
@@ -59,13 +59,11 @@ namespace Grimoire.PluginV2.Editor
         internal GrimoireSceneWorkspaceView(
             Func<GrimoireObjectLink, ObjectViewDocument> documentFor,
             Func<GrimoireObjectLink, string> statusFor,
-            Action<int> drawObjectTab,
-            Action bindingChanged)
+            Action<int> drawObjectTab)
         {
             _documentFor = documentFor;
             _statusFor = statusFor;
             _drawObjectTab = drawObjectTab;
-            _bindingChanged = bindingChanged;
         }
 
         internal void Activate()
@@ -518,18 +516,22 @@ namespace Grimoire.PluginV2.Editor
                 ? "  ·  " + item.ObjectLink.ObjectKey : "");
             meta.AddToClassList("scene-item-meta");
             var badge = row.Q<Label>("badge");
-            badge.text = item.ObjectLink != null ? "Object Link" : item.TextLink != null ? "Text Link" : "Unlinked";
+            var binding = _library.ActiveSceneBindingFor(item.GameObject);
+            badge.text = binding != null ? "In progress" : item.ObjectLink != null ? "Object Link" :
+                item.TextLink != null ? "Text Link" : "Unlinked";
             badge.RemoveFromClassList("object");
             badge.RemoveFromClassList("text");
             badge.RemoveFromClassList("unlinked");
+            badge.RemoveFromClassList("binding");
             badge.AddToClassList("scene-item-badge");
-            badge.AddToClassList(item.ObjectLink != null ? "object" : item.TextLink != null ? "text" : "unlinked");
+            badge.AddToClassList(binding != null ? "binding" : item.ObjectLink != null ? "object" :
+                item.TextLink != null ? "text" : "unlinked");
             var type = row.Q<Label>("type");
             type.text = ItemType(item);
             type.AddToClassList("scene-item-type");
             var status = row.Q<Label>("status");
-            status.text = item.IsDirty ? "Changed" : item.TextLink != null ? "Localized" :
-                item.ObjectLink != null ? "Linked" : "No Grimoire link";
+            status.text = binding ?? (item.IsDirty ? "Changed" : item.TextLink != null ? "Localized" :
+                item.ObjectLink != null ? "Linked" : "No Grimoire link");
             status.AddToClassList("scene-item-status");
         }
 
@@ -570,9 +572,27 @@ namespace Grimoire.PluginV2.Editor
             RenderGroups();
         }
 
+        internal void RefreshBinding(GameObject target)
+        {
+            if (!_active || _list == null) return;
+            if (_library.ActiveSceneBindingFor(target) == null)
+            {
+                Refresh();
+                return;
+            }
+            if (target == Selection.activeGameObject && _bindingProgress != null)
+            {
+                _bindingProgress.text = _library.SceneBindingMessageFor(target);
+                return;
+            }
+            _list.RefreshItems();
+            if (target == Selection.activeGameObject) RefreshDetail();
+        }
+
         internal void RefreshDetail()
         {
             if (_detail == null) return;
+            _bindingProgress = null;
             _detail.Clear();
             var selected = Selection.activeGameObject;
             if (selected == null || !selected.scene.IsValid() || !selected.scene.isLoaded ||
@@ -605,6 +625,28 @@ namespace Grimoire.PluginV2.Editor
             _detail.Add(actions);
 
             var bindingMessage = _library.SceneBindingMessageFor(selected);
+            var bindingTitle = _library.ActiveSceneBindingFor(selected);
+            if (bindingTitle != null)
+            {
+                var card = Column("scene-link-card");
+                var heading = Row("scene-link-title");
+                var spinner = new Image { image = EditorGUIUtility.IconContent("WaitSpin00").image };
+                spinner.AddToClassList("scene-binding-spinner");
+                var frame = 0;
+                spinner.schedule.Execute(() =>
+                {
+                    frame = (frame + 1) % 12;
+                    spinner.image = EditorGUIUtility.IconContent($"WaitSpin{frame:00}").image;
+                }).Every(100);
+                heading.Add(spinner);
+                heading.Add(Label(bindingTitle, "scene-binding-title"));
+                card.Add(heading);
+                _bindingProgress = Label(bindingMessage, "scene-binding-progress");
+                card.Add(_bindingProgress);
+                _detail.Add(card);
+                RenderSceneInstance(selected);
+                return;
+            }
             if (!string.IsNullOrEmpty(bindingMessage)) Info(bindingMessage);
             if (link != null && link.IsLinked) RenderObjectDetail(selected, link);
             else if (textLink != null) RenderTextDetail(selected, textLink);
@@ -625,6 +667,10 @@ namespace Grimoire.PluginV2.Editor
                 (link.ActiveSource == GrimoireObjectDataSource.VersionDatabase
                     ? "Version database" : "Connected snapshot"), "scene-muted"));
             _detail.Add(linkCard);
+            var bindingActions = Row("scene-binding-actions");
+            bindingActions.Add(CreateBindingPicker(selected, "Change binding ▾"));
+            bindingActions.Add(_library.CreateUnlinkButton(link));
+            _detail.Add(bindingActions);
             var tabs = Row("scene-detail-tabs");
             AddTab(tabs, "Values", 0);
             AddTab(tabs, "Edit", 1);
@@ -728,10 +774,20 @@ namespace Grimoire.PluginV2.Editor
             linkCard.Add(Label("Ready to bind", "scene-link-name"));
             linkCard.Add(Label("Choose a Grimoire object to show its values here.", "scene-muted"));
             _detail.Add(linkCard);
-            var bind = new Button { text = "Bind Grimoire object ▾", tooltip = "Search Content Library objects to bind to " + selected.name };
-            bind.clicked += () => _library.ShowSceneBindingPicker(bind.worldBound, selected, _bindingChanged);
+            _detail.Add(CreateBindingPicker(selected, "Bind Grimoire object ▾"));
+            RenderSceneInstance(selected);
+        }
+
+        private Button CreateBindingPicker(GameObject selected, string title)
+        {
+            var bind = new Button { text = title, tooltip = "Search Content Library objects to bind to " + selected.name };
+            bind.clicked += () => _library.ShowSceneBindingPicker(bind.worldBound, selected);
             bind.AddToClassList("scene-primary");
-            _detail.Add(bind);
+            return bind;
+        }
+
+        private void RenderSceneInstance(GameObject selected)
+        {
             Section("Scene instance");
             ValueCard("Scene", selected.scene.name, null);
             ValueCard("Position", selected.transform.localPosition.ToString(), null);
