@@ -30,8 +30,7 @@ namespace Grimoire.PluginV2
 
         internal void SetReferences(List<GrimoireObjectAsset> references) => _references = references;
 
-        internal GrimoireObjectSnapshot CopySnapshot() =>
-            JsonUtility.FromJson<GrimoireObjectSnapshot>(JsonUtility.ToJson(_snapshot));
+        internal GrimoireObjectSnapshot CopySnapshot() => _snapshot?.Copy();
 
         internal List<GrimoireLinkedField> CopyFields(IReadOnlyList<GrimoireLinkedField> previous)
         {

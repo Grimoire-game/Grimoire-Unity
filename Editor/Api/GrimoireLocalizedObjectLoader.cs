@@ -30,6 +30,7 @@ namespace Grimoire.PluginV2.Editor
 
         internal sealed class LoadedObject
         {
+            public bool IncludesLogic;
             public ObjectViewDocument Source;
             public GrimoireObjectSnapshot Snapshot;
             public readonly List<GrimoireObjectSnapshot> LogicTargets = new List<GrimoireObjectSnapshot>();
@@ -39,9 +40,11 @@ namespace Grimoire.PluginV2.Editor
         // A single-link refresh needs the same logic targets before replacing the saved data.
         internal static Task<ApiResult<LoadedObject>> LoadForLinkAsync(
             string gameId, string objectId, GrimoireTranslationCatalog catalog = null,
-            Action<string> progress = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null) =>
-            LoadWithTargetsAsync(objectId,
-                new GrimoireLocalizedObjectLoader(gameId, catalog, progress, syncedDialogs).LoadObjectAsync);
+            Action<string> progress = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null)
+        {
+            var loader = new GrimoireLocalizedObjectLoader(gameId, catalog, progress, syncedDialogs);
+            return LoadWithTargetsAsync(objectId, (id, logic) => loader.LoadObjectAsync(id, logic, true));
+        }
 
         internal static async Task<ApiResult<LoadedObject>> LoadWithTargetsAsync(
             string objectId, Func<string, bool, Task<ApiResult<LoadedObject>>> load)
@@ -71,8 +74,10 @@ namespace Grimoire.PluginV2.Editor
             GrimoireTranslationCatalog catalog = null,
             Action<string> progress = null,
             bool includeLogic = false,
-            IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null) =>
-            new GrimoireLocalizedObjectLoader(gameId, catalog, progress, syncedDialogs).LoadObjectAsync(objectId, includeLogic);
+            IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null,
+            bool bindLogicDialogs = true) =>
+            new GrimoireLocalizedObjectLoader(gameId, catalog, progress, syncedDialogs)
+                .LoadObjectAsync(objectId, includeLogic, bindLogicDialogs);
 
         private async Task<ApiResult<ObjectViewDocument>> DownloadViewAsync(string objectId, string locale, bool includeLogic)
         {
@@ -87,7 +92,7 @@ namespace Grimoire.PluginV2.Editor
             }
         }
 
-        private async Task<ApiResult<LoadedObject>> LoadObjectAsync(string objectId, bool includeLogic)
+        private async Task<ApiResult<LoadedObject>> LoadObjectAsync(string objectId, bool includeLogic, bool bindLogicDialogs)
         {
             _progress?.Invoke("Downloading object source...");
             var sourceTask = DownloadViewAsync(objectId, null, includeLogic);
@@ -126,7 +131,7 @@ namespace Grimoire.PluginV2.Editor
                 }
             }
 
-            if (includeLogic && snapshot.Logic?.IsSupported == true)
+            if (bindLogicDialogs && includeLogic && snapshot.Logic?.IsSupported == true)
             {
                 var dependencies = await GrimoireLogicDependencies.LoadAsync(
                     _gameId, snapshot, _catalog, _progress, _syncedDialogs);
@@ -136,6 +141,7 @@ namespace Grimoire.PluginV2.Editor
 
             return ApiResult<LoadedObject>.Ok(new LoadedObject
             {
+                IncludesLogic = includeLogic,
                 Source = source.Data,
                 Snapshot = snapshot,
             });

@@ -503,6 +503,9 @@ namespace Grimoire.PluginV2
         public string GameId { get => _gameId; internal set => _gameId = value; }
         public string TemplateId { get => _templateId; internal set => _templateId = value; }
 
+        internal GrimoireObjectSnapshot Copy() =>
+            JsonUtility.FromJson<GrimoireObjectSnapshot>(JsonUtility.ToJson(this));
+
         public GrimoireObjectLogic Logic;
         [SerializeField] private string _syncedSourceRevision = "";
         public string SyncedSourceRevision
@@ -812,11 +815,11 @@ namespace Grimoire.PluginV2
         }
 
         // A linked section can read or write an object which has no reference field on the receiver.
-        internal IEnumerable<string> LogicObjectIds()
+        internal IEnumerable<string> LogicObjectIds(GrimoireObjectLogic.Function calledFunction = null)
         {
             if (Logic?.IsSupported != true || Logic.functions == null) yield break;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ObjectId };
-            foreach (var function in Logic.functions)
+            foreach (var function in calledFunction == null ? Logic.functions : new[] { calledFunction })
             foreach (var step in function?.steps ?? Array.Empty<GrimoireObjectLogic.Step>())
             {
                 foreach (var group in step?.conditions ?? Array.Empty<GrimoireObjectLogic.Group>())

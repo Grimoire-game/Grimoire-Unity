@@ -846,6 +846,13 @@ namespace Grimoire.PluginV2.Editor
                 _imported.TryGetValue(summary.id, out var asset);
                 if (asset != null && asset.GameId != gameId) asset = null;
                 var revision = GrimoireSyncChanges.CompareRevision(asset != null, asset?.UpdatedAt, summary.updated_at);
+                // Object and template edits can change compiled calls without touching the dialog revision.
+                if (revision == Revision.Current)
+                {
+                    if (!asset.ImportedFunctionCalls) revision = Revision.Changed;
+                    else if (asset.Nodes.Any(node => node?.type == GrimoireDialogNodeType.FunctionCall))
+                        revision = Revision.Unknown;
+                }
                 _items.Add(new Item
                 {
                     Id = "dialog:" + summary.id,

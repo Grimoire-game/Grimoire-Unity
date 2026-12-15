@@ -5,38 +5,48 @@ using System.Threading.Tasks;
 
 namespace Grimoire.PluginV2.Editor
 {
-    internal static class GrimoireLogicDependencies
+    internal sealed class GrimoireLogicDependencies
     {
-        internal static async Task<ApiResult<bool>> LoadAsync(
-            string gameId, GrimoireObjectSnapshot snapshot, GrimoireTranslationCatalog catalog,
-            Action<string> progress, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs)
+        internal readonly HashSet<string> DialogIds = new HashSet<string>(StringComparer.Ordinal);
+        internal bool UsesDialogField { get; private set; }
+        internal bool UsesVariables { get; private set; }
+
+        internal void Include(GrimoireObjectSnapshot snapshot, GrimoireObjectLogic.Function fn)
         {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            var usesDialogField = false;
-            var usesVariables = false;
-            foreach (var fn in snapshot.Logic.functions ?? Array.Empty<GrimoireObjectLogic.Function>())
+            if (fn == null || !string.IsNullOrEmpty(fn.error)) return;
             foreach (var step in fn.steps ?? Array.Empty<GrimoireObjectLogic.Step>())
             {
                 foreach (var dialog in step.dialogs ?? Array.Empty<GrimoireObjectLogic.Dialog>())
                 {
-                    if (!string.IsNullOrEmpty(dialog.id)) ids.Add(dialog.id);
+                    if (!string.IsNullOrEmpty(dialog.id)) DialogIds.Add(dialog.id);
                     if (string.IsNullOrEmpty(dialog.field)) continue;
-                    usesDialogField = true;
+                    UsesDialogField = true;
                     if (snapshot.TryGetField(dialog.field, out var field))
-                        ids.UnionWith(field.ReferencedIds());
+                        DialogIds.UnionWith(field.ReferencedIds());
                 }
                 var expressions = (step.conditions ?? Array.Empty<GrimoireObjectLogic.Group>())
                     .SelectMany(group => group.terms ?? Array.Empty<GrimoireObjectLogic.Expression>())
                     .Concat(step.sets ?? Array.Empty<GrimoireObjectLogic.Expression>());
-                usesVariables |= expressions.Any(row => row.left.kind == "variable" || row.right.kind == "variable");
+                UsesVariables |= expressions.Any(row => row.left.kind == "variable" || row.right.kind == "variable");
                 // A setter can select another dialog for a later step or interaction.
                 foreach (var set in step.sets ?? Array.Empty<GrimoireObjectLogic.Expression>())
                 {
                     if (set.left.kind == "field" && set.right.kind == "string" &&
                         snapshot.TryGetField(set.left.value, out var field) && field.FieldType == "dialog" &&
-                        !string.IsNullOrEmpty(set.right.value)) ids.Add(set.right.value);
+                        !string.IsNullOrEmpty(set.right.value)) DialogIds.Add(set.right.value);
                 }
             }
+        }
+
+        internal static async Task<ApiResult<bool>> LoadAsync(
+            string gameId, GrimoireObjectSnapshot snapshot, GrimoireTranslationCatalog catalog,
+            Action<string> progress, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs)
+        {
+            var dependencies = new GrimoireLogicDependencies();
+            foreach (var fn in snapshot.Logic.functions ?? Array.Empty<GrimoireObjectLogic.Function>())
+                dependencies.Include(snapshot, fn);
+            var ids = dependencies.DialogIds;
+            var usesVariables = dependencies.UsesVariables;
 
             // Each dialog import also needs variables and translations. Share those reads across this link.
             var shareDialogData = syncedDialogs == null && ids.Count > 0 && (usesVariables || ids.Count > 1);
@@ -72,7 +82,7 @@ namespace Grimoire.PluginV2.Editor
             }
 
             // A field can change during play. Retain imported alternatives from this game.
-            if (usesDialogField)
+            if (dependencies.UsesDialogField)
             {
                 var available = syncedDialogs ?? GrimoireDialogImporter.FindAllImported();
                 foreach (var asset in available.Values)

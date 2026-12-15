@@ -350,7 +350,8 @@ namespace Grimoire.PluginV2
             }
 
             var isContext = node.type == GrimoireDialogNodeType.Context;
-            var isLast = node.type == GrimoireDialogNodeType.End || (choices.Count == 0 && node.next.IsEmpty);
+            var isLast = !_runner.InsideFunction &&
+                (node.type == GrimoireDialogNodeType.End || (choices.Count == 0 && node.next.IsEmpty));
             var hasPrompt = !string.IsNullOrEmpty(node.stringId) || !string.IsNullOrEmpty(node.text) ||
                 node.translations?.Count > 0;
             var prompt = hasPrompt

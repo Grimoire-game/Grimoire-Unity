@@ -107,8 +107,8 @@ namespace Grimoire.PluginV2.Internal
             {
                 if (!candidate || candidate.ActiveSource != GrimoireObjectDataSource.ConnectedSnapshot ||
                     !LinkMatches(candidate, null, id)) continue;
-                bool local = candidate.gameObject.scene == receiver.gameObject.scene;
-                bool previousLocal = link && link.gameObject.scene == receiver.gameObject.scene;
+                bool local = receiver && candidate.gameObject.scene == receiver.gameObject.scene;
+                bool previousLocal = link && receiver && link.gameObject.scene == receiver.gameObject.scene;
                 if (link && previousLocal == local) { ambiguous = true; continue; }
                 if (previousLocal) continue;
                 link = candidate;

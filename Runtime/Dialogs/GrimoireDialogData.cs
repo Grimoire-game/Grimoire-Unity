@@ -36,6 +36,9 @@ namespace Grimoire.PluginV2
 
         /// <summary>Ends the dialog (shown first when it has text).</summary>
         End,
+
+        /// <summary>Runs a public function on a library object, then follows the outgoing link.</summary>
+        FunctionCall,
     }
 
     public enum GrimoireDialogValueType
@@ -249,12 +252,20 @@ namespace Grimoire.PluginV2
     }
 
     [Serializable]
+    public sealed class GrimoireDialogFunctionCall
+    {
+        public string objectId;
+        public string functionName;
+    }
+
+    [Serializable]
     public class GrimoireDialogNode
     {
         public string id = "";
         public string identifier = "";
         public string name = "";
         public GrimoireDialogNodeType type;
+        public GrimoireDialogFunctionCall functionCall;
 
         public string text = "";
         public string stringId = "";
