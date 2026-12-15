@@ -172,7 +172,14 @@ namespace Grimoire.PluginV2.Editor
             {
                 foreach (var value in field.values)
                 {
-                    cached.Values.Add(ScalarFromValue(kind, value));
+                    // Text collection entries use the authored content. Dictionary rows use the
+                    // formatted label and number in plain, which can differ from text.content.
+                    if (cached.FieldType == "text" || cached.FieldType == "short-text")
+                        cached.Values.Add(value?.text?.content ?? "");
+                    else if (cached.FieldType == "dictionary")
+                        cached.Values.Add(value?.plain ?? "");
+                    else
+                        cached.Values.Add(ScalarFromValue(kind, value));
                 }
 
                 cached.Value = cached.Values.Count > 0 ? cached.Values[0] : "";

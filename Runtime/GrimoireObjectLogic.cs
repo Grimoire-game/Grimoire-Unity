@@ -96,7 +96,7 @@ namespace Grimoire.PluginV2
                 player.StartDialog(dialog, start, reason =>
                 {
                     if (reason == GrimoireDialogEndReason.Completed) Advance();
-                });
+                }, link);
                 return true;
             }
         }

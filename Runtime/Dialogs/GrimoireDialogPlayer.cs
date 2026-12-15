@@ -139,7 +139,8 @@ namespace Grimoire.PluginV2
         /// </summary>
         public void StartDialog(GrimoireDialogAsset dialog, string startNode) => StartDialog(dialog, startNode, null);
 
-        internal void StartDialog(GrimoireDialogAsset dialog, string startNode, Action<GrimoireDialogEndReason> onEnded)
+        internal void StartDialog(GrimoireDialogAsset dialog, string startNode, Action<GrimoireDialogEndReason> onEnded,
+            GrimoireObjectLink receiver = null)
         {
             if (dialog == null)
             {
@@ -178,7 +179,7 @@ namespace Grimoire.PluginV2
             OnDialogStarted.Invoke();
             GrimoireDialog.RaiseStarted(this, dialog);
             _runner.ShowContextNotes = showContextNotes;
-            _runner.Start(dialog, startNode);
+            _runner.Start(dialog, startNode, receiver);
         }
 
         /// <summary>

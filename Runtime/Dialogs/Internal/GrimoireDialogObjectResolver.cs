@@ -102,6 +102,13 @@ namespace Grimoire.PluginV2.Internal
         {
             link = null;
             snapshot = null;
+            if (receiver && receiver.ActiveSource == GrimoireObjectDataSource.ConnectedSnapshot &&
+                receiver.ApiSnapshot?.ObjectId == id)
+            {
+                link = receiver;
+                snapshot = receiver.ApiSnapshot;
+                return true;
+            }
             bool ambiguous = false;
             foreach (var candidate in SceneLinks())
             {

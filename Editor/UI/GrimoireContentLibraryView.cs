@@ -58,6 +58,8 @@ namespace Grimoire.PluginV2.Editor
             new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, ObjectViewDocument> _objectDetails =
             new Dictionary<string, ObjectViewDocument>(StringComparer.Ordinal);
+        private readonly Dictionary<string, ApiResult<GrimoireObjectSnapshot>> _dialogSources =
+            new Dictionary<string, ApiResult<GrimoireObjectSnapshot>>(StringComparer.Ordinal);
         private readonly Dictionary<string, DialogResource> _dialogDetails =
             new Dictionary<string, DialogResource>(StringComparer.Ordinal);
         private Dictionary<string, GrimoireDialogAsset> _imported =
@@ -225,7 +227,10 @@ namespace Grimoire.PluginV2.Editor
             if (_active) RenderDetail();
         }
 
-        private void OnDialogImported(GrimoireDialogAsset _) => OnProjectChanged();
+        private void OnDialogImported(GrimoireDialogAsset _)
+        {
+            if (_active && !GrimoireContentSync.IsRunning) RefreshAll();
+        }
         private void OnVariablesSynced(GrimoireVariableLibrary _) => OnProjectChanged();
 
         private void OnProjectChanged()
@@ -524,6 +529,7 @@ namespace Grimoire.PluginV2.Editor
             _folderPaths.Clear();
             _objectDetails.Clear();
             _dialogDetails.Clear();
+            _dialogSources.Clear();
             _remoteVariablesLoaded = false;
             _objectError = null;
             _dialogError = null;
@@ -694,6 +700,49 @@ namespace Grimoire.PluginV2.Editor
             }
         }
 
+        private async Task LoadDialogSources(int generation, string gameId)
+        {
+            var objects = new Dictionary<string, bool>(StringComparer.Ordinal);
+            foreach (var asset in _imported.Values.Where(asset => asset.GameId == gameId))
+            foreach (var node in asset.Nodes)
+            {
+                var subject = node?.CollectionSubject;
+                if (!string.IsNullOrEmpty(subject?.objectId) && !objects.ContainsKey(subject.objectId))
+                    objects.Add(subject.objectId, false);
+                if (node?.type == GrimoireDialogNodeType.FunctionCall && !string.IsNullOrEmpty(node.functionCall?.objectId))
+                    objects[node.functionCall.objectId] = true;
+            }
+
+            // Template edits can change a resolved body even if both listed timestamps match.
+            // Fetch each receiver once per refresh. Field-only branches need the ordinary Object View.
+            const int batchSize = 3;
+            var requests = objects.ToList();
+            for (var i = 0; i < requests.Count; i += batchSize)
+            {
+                if (!IsCurrent(generation, gameId)) return;
+                await Task.WhenAll(requests.Skip(i).Take(batchSize).Select(ReadSource));
+            }
+            if (IsCurrent(generation, gameId)) BuildItems();
+
+            async Task ReadSource(KeyValuePair<string, bool> entry)
+            {
+                var result = await GrimoireApiClient.GetObjectViewAsync(gameId, entry.Key, includeLogic: entry.Value);
+                if (!IsCurrent(generation, gameId)) return;
+                if (result.Success && result.Data?.@object?.id == entry.Key)
+                {
+                    var snapshot = GrimoireObjectSnapshotMapper.FromDocument(result.Data);
+                    snapshot.SyncedSourceRevision = result.Data.@object.updated_at;
+                    _dialogSources[entry.Key] = ApiResult<GrimoireObjectSnapshot>.Ok(snapshot);
+                }
+                else
+                {
+                    _dialogSources[entry.Key] = ApiResult<GrimoireObjectSnapshot>.Fail(result.Error, result.Code, result.HttpStatus);
+                    if (result.HttpStatus != 404 && string.IsNullOrEmpty(_dialogError))
+                        _dialogError = $"Could not check the dialog dependency '{entry.Key}': {result.Error}";
+                }
+            }
+        }
+
         private async Task LoadDialogs(int generation, string gameId)
         {
             try
@@ -715,6 +764,7 @@ namespace Grimoire.PluginV2.Editor
                     if (result.Data == null || result.Data.Length < DialogPageSize) break;
                     if (page == MaxPages - 1) _dialogError = "Dialogs: stopped after the maximum number of pages. Refresh to try again.";
                 }
+                await LoadDialogSources(generation, gameId);
             }
             catch (Exception ex)
             {
@@ -845,14 +895,7 @@ namespace Grimoire.PluginV2.Editor
                 dialogIds.Add(summary.id);
                 _imported.TryGetValue(summary.id, out var asset);
                 if (asset != null && asset.GameId != gameId) asset = null;
-                var revision = GrimoireSyncChanges.CompareRevision(asset != null, asset?.UpdatedAt, summary.updated_at);
-                // Object and template edits can change compiled calls without touching the dialog revision.
-                if (revision == Revision.Current)
-                {
-                    if (!asset.ImportedFunctionCalls) revision = Revision.Changed;
-                    else if (asset.Nodes.Any(node => node?.type == GrimoireDialogNodeType.FunctionCall))
-                        revision = Revision.Unknown;
-                }
+                var revision = GrimoireSyncChanges.DialogRevision(asset, summary.updated_at, _dialogSources);
                 _items.Add(new Item
                 {
                     Id = "dialog:" + summary.id,

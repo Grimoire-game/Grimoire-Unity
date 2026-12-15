@@ -31,6 +31,22 @@ namespace Grimoire.PluginV2.Internal
             }
         }
 
+        internal static bool IsCollectionOperator(string op) =>
+            op == "includes" || op == "not_includes" || op == "is_empty" || op == "is_not_empty";
+
+        internal static bool MatchesCollection(System.Collections.Generic.List<string> entries, string op, string needle)
+        {
+            if (entries == null) return false;
+            switch (op)
+            {
+                case "includes": return entries.Contains(needle);
+                case "not_includes": return !entries.Contains(needle);
+                case "is_empty": return entries.Count == 0;
+                case "is_not_empty": return entries.Count > 0;
+                default: return false;
+            }
+        }
+
         public static object ComputeNext(object current, object incoming, string op)
         {
             switch (string.IsNullOrEmpty(op) ? "set" : op)
