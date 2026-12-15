@@ -570,6 +570,7 @@ namespace Grimoire.PluginV2.Editor
         public string next_dialog;
         public string next_dialog_node;
         public DialogNodeConditionDto condition;
+        public GrimoireDialogFunctionCall functionCall;
         public ConditionOptionDto[] conditionOptions;
         public DialogOptionDto[] options;
         public bool? pickOnce;

@@ -405,6 +405,14 @@ the speaker names. Builds read only this asset, so players never sign in or go
 online. Dialogs that this one jumps to are imported with it. When a dialog
 changes in Grimoire, click **Update**; **Select asset** shows it in the Project
 window.
+
+A **Call function** node runs the library object's public function automatically.
+The importer downloads its resolved logic and the dialogs it plays. Unity waits
+for each child dialog, applies the step's assignments in the current session,
+and resumes the calling dialog. Stopping or replacing playback cancels pending
+effects. Use **Update** on the calling dialog after editing the function or its
+template. Calls also refresh when you sync changes from the Content Library.
+
 The Dialogs view keeps the scene player, import filter, dialog list, and
 selected dialog details together. Selected dialogs show every node from the API
 or imported asset with its identifier, type, text preview, and a **Copy start

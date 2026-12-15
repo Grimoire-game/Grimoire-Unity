@@ -90,6 +90,10 @@ namespace Grimoire.PluginV2.Editor
             var queue = new Queue<string>();
             var queued = new HashSet<string>(StringComparer.Ordinal) { dialogId };
             queue.Enqueue(dialogId);
+            sharedViews = sharedViews ?? new Dictionary<string, GrimoireLocalizedObjectLoader.LoadedObject>(StringComparer.Ordinal);
+            var calls = new GrimoireDialogCallDependencies(sharedViews,
+                (id, logic) => GrimoireLocalizedObjectLoader.LoadAsync(gameId, id, catalog, progress,
+                    includeLogic: logic, bindLogicDialogs: false));
 
             while (queue.Count > 0)
             {
@@ -126,6 +130,12 @@ namespace Grimoire.PluginV2.Editor
                 fetched[id] = result.Data;
                 nodesById[id] = NormalizeNodes(result.Data.data, out var start);
                 startById[id] = start;
+
+                var children = await calls.DiscoverAsync(id, nodesById[id]);
+                if (!children.Success)
+                    return ApiResult<GrimoireDialogAsset>.Fail($"Function call in '{id}': {children.Error}", children.Code, children.HttpStatus);
+                foreach (var child in children.Data)
+                    if (queued.Add(child)) queue.Enqueue(child);
 
                 foreach (var linkedId in CollectLinkedDialogIds(nodesById[id]))
                 {
@@ -202,6 +212,7 @@ namespace Grimoire.PluginV2.Editor
 
             EnsureFolder();
             var assets = new Dictionary<string, GrimoireDialogAsset>(StringComparer.Ordinal);
+            var added = new List<GrimoireDialogAsset>();
             foreach (var pair in fetched)
             {
                 var resource = pair.Value;
@@ -211,6 +222,7 @@ namespace Grimoire.PluginV2.Editor
                     var path = AssetDatabase.GenerateUniqueAssetPath($"{AssetsFolder}/{FileNameFor(resource)}.asset");
                     AssetDatabase.CreateAsset(asset, path);
                     existing[pair.Key] = asset;
+                    added.Add(asset);
                 }
 
                 var data = resource.data ?? new DialogDataDto();
@@ -229,6 +241,7 @@ namespace Grimoire.PluginV2.Editor
                 assets[pair.Key] = asset;
             }
 
+            calls.Bind(gameId, assets, existing);
             foreach (var pair in assets)
             {
                 var linked = new List<GrimoireDialogAsset>();
@@ -242,6 +255,17 @@ namespace Grimoire.PluginV2.Editor
 
                 pair.Value.SetLinkedDialogs(linked);
                 EditorUtility.SetDirty(pair.Value);
+            }
+
+            if (added.Count > 0)
+            {
+                foreach (var asset in existing.Values)
+                {
+                    if (asset.GameId != gameId || assets.ContainsKey(asset.DialogId) ||
+                        !GrimoireDialogCallDependencies.AddDialogFieldChoices(asset, added)) continue;
+                    EditorUtility.SetDirty(asset);
+                    if (saveAssets) AssetDatabase.SaveAssetIfDirty(asset);
+                }
             }
 
             if (saveAssets)
@@ -369,6 +393,8 @@ namespace Grimoire.PluginV2.Editor
                     node.type = field.type;
                 }
 
+                if (node.functionCall == null) node.functionCall = field.functionCall;
+
                 if (node.condition == null)
                 {
                     node.condition = field.condition;
@@ -483,7 +509,7 @@ namespace Grimoire.PluginV2.Editor
         // DTO -> runtime data
         // -----------------------------------------------------------------
 
-        private static List<GrimoireDialogNode> BuildNodes(
+        internal static List<GrimoireDialogNode> BuildNodes(
             List<DialogNodeDto> source,
             string speakerMode,
             string gameId,
@@ -513,6 +539,7 @@ namespace Grimoire.PluginV2.Editor
                     identifier = dto.node_identifier ?? "",
                     name = dto.name ?? "",
                     type = MapType(dto.type),
+                    functionCall = dto.functionCall,
                     text = FirstNonEmpty(dto.text, str?.source_text) ?? "",
                     stringId = dto.string_id ?? "",
                     voiceUrl = str?.voice_url ?? "",
@@ -636,6 +663,7 @@ namespace Grimoire.PluginV2.Editor
                 case "variable-branch":
                 case "variable_branch":
                     return GrimoireDialogNodeType.Condition;
+                case "function-call": return GrimoireDialogNodeType.FunctionCall;
                 case "setter": return GrimoireDialogNodeType.Setter;
                 case "jump": return GrimoireDialogNodeType.Jump;
                 case "external-dialog": return GrimoireDialogNodeType.ExternalDialog;

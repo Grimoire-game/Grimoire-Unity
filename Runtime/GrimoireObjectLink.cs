@@ -137,6 +137,9 @@ namespace Grimoire.PluginV2
         /// </summary>
         public static event Action<GrimoireObjectLink, string> FunctionTriggered;
 
+        internal bool CustomFunctionsOnly => _customFunctionsOnly;
+        internal void NotifyFunctionCompleted(string name) => FunctionTriggered?.Invoke(this, name);
+
         /// <summary>
         /// Fired when a nested snapshot is persisted in Edit Mode so the editor
         /// assembly can mark the component dirty.
@@ -644,7 +647,7 @@ namespace Grimoire.PluginV2
                     return logic.Trigger(this, function, () =>
                     {
                         completed?.Invoke();
-                        FunctionTriggered?.Invoke(this, functionName);
+                        NotifyFunctionCompleted(function.name);
                     });
             }
 

@@ -28,7 +28,25 @@ namespace Grimoire.PluginV2
         [Tooltip("Dialogs this one can jump to. Filled in by the importer.")]
         private List<GrimoireDialogAsset> _linkedDialogs = new List<GrimoireDialogAsset>();
 
+        [SerializeField] private bool _importedFunctionCalls;
+        internal bool ImportedFunctionCalls => _importedFunctionCalls;
+
+        [SerializeField] private List<GrimoireObjectSnapshot> _functionObjects = new List<GrimoireObjectSnapshot>();
         [NonSerialized] private Dictionary<string, GrimoireDialogNode> _nodeIndex;
+
+        internal void SetFunctionObjects(List<GrimoireObjectSnapshot> objects) => _functionObjects = objects;
+
+        internal GrimoireObjectSnapshot FunctionObject(string objectId) =>
+            _functionObjects?.Find(obj => obj.ObjectId == objectId);
+
+        internal void SeedFunctionObjects()
+        {
+            foreach (var obj in _functionObjects)
+            {
+                if (!GrimoireObjectCache.TryGet(obj.ObjectId, out _))
+                    GrimoireObjectCache.Register(obj.Copy());
+            }
+        }
 
         public string DialogId => _dialogId;
         public string DialogKey => _dialogKey;
@@ -145,6 +163,7 @@ namespace Grimoire.PluginV2
             _startingNode = startingNode ?? "";
             _variables = variables ?? new List<GrimoireDialogVariable>();
             _nodes = nodes ?? new List<GrimoireDialogNode>();
+            _importedFunctionCalls = true;
             _nodeIndex = null;
         }
 

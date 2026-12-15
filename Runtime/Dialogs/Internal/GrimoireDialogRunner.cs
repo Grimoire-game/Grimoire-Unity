@@ -15,6 +15,19 @@ namespace Grimoire.PluginV2.Internal
         private const int MaxAutomaticSteps = 512;
         private const string LogPrefix = "[Grimoire Dialog] ";
 
+        // A step dialog shares this runner and player. Only the outermost completion ends playback.
+        private sealed class FunctionFrame
+        {
+            public GrimoireDialogAsset caller;
+            public GrimoireDialogLink next;
+            public GrimoireObjectLogic.Invocation invocation;
+            public GrimoireObjectLink receiver;
+            public string name;
+        }
+
+        private readonly Stack<FunctionFrame> _calls = new Stack<FunctionFrame>();
+        private int _playback;
+        internal bool InsideFunction => _calls.Count > 0;
         private readonly GrimoireDialogVariables _variables;
         private readonly HashSet<string> _pickedOptions = new HashSet<string>(StringComparer.Ordinal);
         private readonly List<GrimoireDialogOption> _visibleOptions = new List<GrimoireDialogOption>();
@@ -29,7 +42,7 @@ namespace Grimoire.PluginV2.Internal
         public GrimoireDialogVariables Variables => _variables;
         public GrimoireDialogAsset CurrentDialog { get; private set; }
         public GrimoireDialogNode CurrentNode { get; private set; }
-        public bool IsActive => CurrentNode != null;
+        public bool IsActive { get; private set; }
 
         /// <summary>When true, context notes with text stop like a line. When false, they are skipped.</summary>
         public bool ShowContextNotes { get; set; } = true;
@@ -55,16 +68,16 @@ namespace Grimoire.PluginV2.Internal
                 return false;
             }
 
+            _playback++;
+            _calls.Clear();
+            IsActive = true;
             CurrentNode = null;
             CurrentDialog = dialog;
+            dialog.SeedFunctionObjects();
             _visibleOptions.Clear();
             _pickedOptions.Clear();
 
-            var target = string.IsNullOrEmpty(startNode) ? dialog.StartingNode : startNode;
-            if (string.IsNullOrEmpty(target) && dialog.Nodes.Count > 0)
-            {
-                target = dialog.Nodes[0]?.identifier;
-            }
+            var target = string.IsNullOrEmpty(startNode) ? DefaultStart(dialog) : startNode;
 
             return Run(dialog, target);
         }
@@ -86,7 +99,7 @@ namespace Grimoire.PluginV2.Internal
 
             if (node.type == GrimoireDialogNodeType.End)
             {
-                Finish(GrimoireDialogEndReason.Completed);
+                Follow(CurrentDialog, null);
                 return;
             }
 
@@ -132,7 +145,10 @@ namespace Grimoire.PluginV2.Internal
         {
             if (!TryResolve(from, link, out var dialog, out var identifier, out var reason))
             {
-                Finish(reason);
+                if (reason == GrimoireDialogEndReason.Completed && InsideFunction)
+                    Run(null, null);
+                else
+                    Finish(reason);
                 return;
             }
 
@@ -141,77 +157,148 @@ namespace Grimoire.PluginV2.Internal
 
         private bool Run(GrimoireDialogAsset dialog, string identifier)
         {
+            var playback = _playback;
+            CurrentNode = null;
             for (var step = 0; step < MaxAutomaticSteps; step++)
             {
-                var node = dialog.FindNode(identifier);
-                if (node == null)
-                {
-                    Debug.LogWarning(LogPrefix + $"Node '{identifier}' was not found in '{dialog.DisplayName}'. Re-import the dialog from Grimoire Connect.");
-                    Finish(GrimoireDialogEndReason.MissingTarget);
-                    return false;
-                }
-
                 GrimoireDialogLink next;
-                switch (node.type)
+                if (dialog == null)
                 {
-                    case GrimoireDialogNodeType.Line:
-                    case GrimoireDialogNodeType.Question:
-                        // A variable branch is never spoken. Older imports can label it as a
-                        // line; still resolve it when it carries branches.
-                        if (HasBranches(node))
-                        {
+                    var frame = _calls.Peek();
+                    var progress = frame.invocation.Next(out dialog, out identifier);
+                    if (playback != _playback) return false;
+                    if (progress == GrimoireObjectLogic.Progress.Dialog)
+                    {
+                        if (string.IsNullOrEmpty(identifier))
+                            identifier = DefaultStart(dialog);
+                        continue;
+                    }
+                    _calls.Pop();
+                    if (progress == GrimoireObjectLogic.Progress.Completed && frame.receiver)
+                        frame.receiver.NotifyFunctionCompleted(frame.name);
+                    if (playback != _playback) return false;
+                    dialog = frame.caller;
+                    next = frame.next;
+                }
+                else
+                {
+                    if (dialog != CurrentDialog) dialog.SeedFunctionObjects();
+                    CurrentDialog = dialog;
+                    var node = dialog.FindNode(identifier);
+                    if (node == null)
+                    {
+                        Debug.LogWarning(LogPrefix + $"Node '{identifier}' was not found in '{dialog.DisplayName}'. Re-import the dialog from Grimoire Connect.");
+                        Finish(GrimoireDialogEndReason.MissingTarget);
+                        return false;
+                    }
+
+                    switch (node.type)
+                    {
+                        case GrimoireDialogNodeType.Line:
+                        case GrimoireDialogNodeType.Question:
+                            // A variable branch is never spoken. Older imports can label it as a
+                            // line; still resolve it when it carries branches.
+                            if (HasBranches(node))
+                            {
+                                next = ResolveCondition(dialog, node);
+                                break;
+                            }
+
+                            Show(dialog, node);
+                            return true;
+
+                        case GrimoireDialogNodeType.End:
+                            if (!string.IsNullOrEmpty(node.text))
+                            {
+                                Show(dialog, node);
+                                return true;
+                            }
+
+                            next = null;
+                            break;
+
+                        case GrimoireDialogNodeType.FunctionCall:
+                            if (BeginFunction(dialog, node, playback))
+                            {
+                                dialog = null;
+                                continue;
+                            }
+                            next = node.next;
+                            break;
+
+                        case GrimoireDialogNodeType.Context:
+                            if (ShowContextNotes && HasReadableText(node))
+                            {
+                                Show(dialog, node);
+                                return true;
+                            }
+
+                            next = node.next;
+                            break;
+
+                        case GrimoireDialogNodeType.Setter:
+                            ApplyAction(node.setter, dialog, node.identifier);
+                            next = node.next;
+                            break;
+
+                        case GrimoireDialogNodeType.Condition:
                             next = ResolveCondition(dialog, node);
                             break;
-                        }
 
-                        Show(dialog, node);
-                        return true;
-
-                    case GrimoireDialogNodeType.End:
-                        if (!string.IsNullOrEmpty(node.text))
-                        {
-                            Show(dialog, node);
-                            return true;
-                        }
-
-                        Finish(GrimoireDialogEndReason.Completed);
-                        return false;
-
-                    case GrimoireDialogNodeType.Context:
-                        if (ShowContextNotes && HasReadableText(node))
-                        {
-                            Show(dialog, node);
-                            return true;
-                        }
-
-                        next = node.next;
-                        break;
-
-                    case GrimoireDialogNodeType.Setter:
-                        ApplyAction(node.setter, dialog, node.identifier);
-                        next = node.next;
-                        break;
-
-                    case GrimoireDialogNodeType.Condition:
-                        next = ResolveCondition(dialog, node);
-                        break;
-
-                    default:
-                        next = node.next;
-                        break;
+                        default:
+                            next = node.next;
+                            break;
+                    }
                 }
 
+                if (playback != _playback) return false;
                 if (!TryResolve(dialog, next, out dialog, out identifier, out var reason))
                 {
+                    if (reason == GrimoireDialogEndReason.Completed && InsideFunction)
+                    {
+                        dialog = null;
+                        continue;
+                    }
                     Finish(reason);
                     return false;
                 }
             }
 
+            if (playback != _playback) return false;
             Debug.LogWarning(LogPrefix + "Stopped after too many automatic steps. The dialog probably loops through condition or setter nodes without a line in between.");
             Finish(GrimoireDialogEndReason.MissingTarget);
             return false;
         }
+
+        private bool BeginFunction(GrimoireDialogAsset dialog, GrimoireDialogNode node, int playback)
+        {
+            var call = node.functionCall;
+            if (string.IsNullOrWhiteSpace(call?.objectId)) return false;
+            var definition = dialog.FunctionObject(call.objectId);
+            var logic = definition?.Logic;
+            var function = logic?.FindFunction(call.functionName);
+            if (logic?.IsSupported != true || function == null || !string.IsNullOrEmpty(function.error)) return false;
+            if (!GrimoireDialogObjectResolver.TryFindLogicTarget(null, call.objectId, out var link, out var live))
+            {
+                WarnOnce("call:" + call.objectId, $"Cannot resolve a unique receiver for '{function.name}' on '{call.objectId}'.");
+                return false;
+            }
+            if (link && link.CustomFunctionsOnly)
+            {
+                link.NotifyFunctionCompleted(function.name);
+                return false;
+            }
+            _calls.Push(new FunctionFrame
+            {
+                caller = dialog, next = node.next, receiver = link, name = function.name,
+                invocation = new GrimoireObjectLogic.Invocation(link, live, definition, function, () => _playback != playback)
+            });
+            return true;
+        }
+
+        private static string DefaultStart(GrimoireDialogAsset dialog) =>
+            !string.IsNullOrEmpty(dialog.StartingNode) ? dialog.StartingNode :
+            dialog.Nodes.Count > 0 ? dialog.Nodes[0]?.identifier : null;
 
         private bool TryResolve(
             GrimoireDialogAsset from,
@@ -244,11 +331,7 @@ namespace Grimoire.PluginV2.Internal
             }
 
             dialog = target;
-            identifier = string.IsNullOrEmpty(link.nextDialogNode) ? target.StartingNode : link.nextDialogNode;
-            if (string.IsNullOrEmpty(identifier) && target.Nodes.Count > 0)
-            {
-                identifier = target.Nodes[0]?.identifier;
-            }
+            identifier = string.IsNullOrEmpty(link.nextDialogNode) ? DefaultStart(target) : link.nextDialogNode;
 
             return true;
         }
@@ -366,6 +449,9 @@ namespace Grimoire.PluginV2.Internal
 
         private void Finish(GrimoireDialogEndReason reason)
         {
+            _playback++;
+            IsActive = false;
+            _calls.Clear();
             CurrentNode = null;
             _visibleOptions.Clear();
             Ended?.Invoke(reason);

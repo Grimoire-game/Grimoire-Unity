@@ -57,8 +57,19 @@ namespace Grimoire.PluginV2
             public string start;
         }
 
-        internal Function FindFunction(string name) =>
-            Array.Find(functions ?? Array.Empty<Function>(), f => f != null && f.name == name);
+        internal Function FindFunction(string name)
+        {
+            var lookup = NormalizeName(name);
+            return string.IsNullOrEmpty(lookup) ? null : Array.Find(functions ?? Array.Empty<Function>(),
+                f => f != null && string.Equals(NormalizeName(f.name), lookup, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static string NormalizeName(string name)
+        {
+            name = name?.Trim();
+            return name != null && name.EndsWith("()", StringComparison.Ordinal)
+                ? name.Substring(0, name.Length - 2).TrimEnd() : name;
+        }
 
         internal bool Trigger(GrimoireObjectLink link, Function function, Action completed)
         {
@@ -67,37 +78,64 @@ namespace Grimoire.PluginV2
                 if (version != 0) Debug.LogWarning($"[Grimoire Logic] Unsupported logic version {version} on '{link.ObjectKey}'.", link);
                 return false;
             }
-            return new Invocation(link, function, completed).Start();
+            var invocation = new Invocation(link, link.ApiSnapshot, link.ApiSnapshot, function);
+            return Advance();
+
+            bool Advance()
+            {
+                var progress = invocation.Next(out var dialog, out var start);
+                if (progress == Progress.Failed) return false;
+                if (progress == Progress.Completed)
+                {
+                    completed?.Invoke();
+                    return true;
+                }
+                var player = GrimoireDialogPlayer.Main;
+                if (!player) return invocation.Fail("The scene needs a Grimoire Dialog Player.");
+                if (player.IsPlaying) return false;
+                player.StartDialog(dialog, start, reason =>
+                {
+                    if (reason == GrimoireDialogEndReason.Completed) Advance();
+                });
+                return true;
+            }
         }
 
-        private sealed class Invocation
+        internal enum Progress { Dialog, Completed, Failed }
+
+        internal sealed class Invocation
         {
             private readonly GrimoireObjectLink _link;
             private readonly GrimoireObjectSnapshot _snapshot;
             private readonly Function _function;
-            private readonly Action _completed;
+            private readonly GrimoireObjectSnapshot _definition;
+            private readonly bool _hasLink;
+            private readonly Func<bool> _cancelled;
             private int _step;
             private int _dialog;
             private bool _entered;
 
-            public Invocation(GrimoireObjectLink link, Function function, Action completed)
+            internal Invocation(GrimoireObjectLink link, GrimoireObjectSnapshot snapshot,
+                GrimoireObjectSnapshot definition, Function function, Func<bool> cancelled = null)
             {
                 _link = link;
-                _snapshot = link.ApiSnapshot;
+                _snapshot = snapshot;
+                _definition = definition;
+                _hasLink = link != null;
                 _function = function;
-                _completed = completed;
+                _cancelled = cancelled;
             }
 
-            public bool Start() => string.IsNullOrEmpty(_function.error) ? Advance() : Fail(_function.error);
-
-            // Each playback resumes this invocation, on the original receiver.
-            private bool Advance()
+            internal Progress Next(out GrimoireDialogAsset dialog, out string start)
             {
-                if (!_link || !_link.isActiveAndEnabled ||
+                dialog = null;
+                start = null;
+                if (_hasLink && (!_link || !_link.isActiveAndEnabled ||
                     _link.ActiveSource != GrimoireObjectDataSource.ConnectedSnapshot ||
-                    _link.ApiSnapshot?.ObjectId != _snapshot.ObjectId) return false;
+                    _link.ApiSnapshot?.ObjectId != _snapshot.ObjectId)) return Progress.Failed;
                 try
                 {
+                    if (!string.IsNullOrEmpty(_function.error)) throw new InvalidOperationException(_function.error);
                     var steps = _function.steps ?? Array.Empty<Step>();
                     while (_step < steps.Length)
                     {
@@ -108,12 +146,22 @@ namespace Grimoire.PluginV2
                             continue;
                         }
                         _entered = true;
-                        if (_dialog < (step.dialogs?.Length ?? 0)) return Play(step.dialogs[_dialog++]);
+                        if (_dialog < (step.dialogs?.Length ?? 0))
+                        {
+                            var action = step.dialogs[_dialog++];
+                            dialog = ResolveDialog(action);
+                            start = action.start;
+                            return Progress.Dialog;
+                        }
                         var sets = step.sets ?? Array.Empty<Expression>();
                         // An unloaded target must not leave an earlier assignment in this step applied.
-                        if (_snapshot.Logic.version >= 2)
+                        if (_definition.Logic.version >= 2)
                             foreach (var set in sets) ValidateAssignment(set);
-                        foreach (var set in sets) Set(set);
+                        foreach (var set in sets)
+                        {
+                            if (_cancelled?.Invoke() == true) return Progress.Failed;
+                            Set(set);
+                        }
                         _step++;
                         _dialog = 0;
                         _entered = false;
@@ -121,13 +169,13 @@ namespace Grimoire.PluginV2
                 }
                 catch (InvalidOperationException error)
                 {
-                    return Fail(error.Message);
+                    Fail(error.Message);
+                    return Progress.Failed;
                 }
-                _completed?.Invoke();
-                return true;
+                return Progress.Completed;
             }
 
-            private bool Play(Dialog action)
+            private GrimoireDialogAsset ResolveDialog(Dialog action)
             {
                 var id = action.id;
                 if (!string.IsNullOrEmpty(action.field))
@@ -136,28 +184,21 @@ namespace Grimoire.PluginV2
                         throw new InvalidOperationException($"Missing dialog field '{action.field}'.");
                     var ids = field.ReferencedIds();
                     if (ids.Count == 0)
-                        return Fail($"Choose a dialog for '{field.DisplayLabel}' in Grimoire and refresh the Object Link.");
+                        throw new InvalidOperationException($"Choose a dialog for '{field.DisplayLabel}' in Grimoire and refresh the Object Link.");
                     id = ids[0];
                 }
-                var asset = _snapshot.LogicDialogs?.Find(d => d && (d.DialogId == id || d.DialogKey == id));
-                if (!asset) return Fail($"Dialog '{id}' is unavailable. Refresh the Object Link.");
+                var asset = _definition.LogicDialogs?.Find(d => d && (d.DialogId == id || d.DialogKey == id));
+                if (!asset) throw new InvalidOperationException($"Dialog '{id}' is unavailable. Refresh the Object Link.");
                 if (!string.IsNullOrEmpty(action.start) && asset.FindNode(action.start) == null)
-                    return Fail($"Dialog '{id}' has no start node '{action.start}'.");
-                var player = GrimoireDialogPlayer.Main;
-                if (!player) return Fail("The scene needs a Grimoire Dialog Player.");
-                if (player.IsPlaying) return false;
-                player.StartDialog(asset, action.start, reason =>
-                {
-                    if (reason == GrimoireDialogEndReason.Completed) Advance();
-                });
-                return true;
+                    throw new InvalidOperationException($"Dialog '{id}' has no start node '{action.start}'.");
+                return asset;
             }
 
             private GrimoireCachedField Field(Operand operand, out GrimoireObjectLink owner)
             {
                 owner = _link;
                 var snapshot = _snapshot;
-                if (operand.kind == "objectField" && (string.IsNullOrEmpty(operand.objectId) ||
+                if (operand.kind == "objectField" && operand.objectId != _snapshot.ObjectId && (string.IsNullOrEmpty(operand.objectId) ||
                     !GrimoireDialogObjectResolver.TryFindLogicTarget(_link, operand.objectId, out owner, out snapshot)))
                     throw new InvalidOperationException($"Unavailable target object '{operand.objectId}'. " +
                         "Refresh the calling Object Link from Grimoire and save the scene or prefab. " +
@@ -212,11 +253,16 @@ namespace Grimoire.PluginV2
             private static bool InvalidReference(string id) =>
                 string.IsNullOrWhiteSpace(id) || id.Contains(',') || id.Contains('\r') || id.Contains('\n');
 
+            private bool IsListOperation(Expression set) =>
+                set.op == "append" || set.op == "subtract" ||
+                (set.op == "add" && (set.left.kind == "field" || set.left.kind == "objectField") &&
+                    IsObjectList(Field(set.left, out _)));
+
             private object ReadAssignmentValue(Expression set)
             {
-                if (set.op != "append" && set.op != "subtract") return Read(set.right);
+                if (!IsListOperation(set)) return Read(set.right);
 
-                if (_snapshot.Logic.version >= 4 && (set.right.kind == "field" || set.right.kind == "objectField"))
+                if (_definition.Logic.version >= 4 && (set.right.kind == "field" || set.right.kind == "objectField"))
                 {
                     var source = Field(set.right, out _);
                     if (IsObjectList(source))
@@ -250,14 +296,15 @@ namespace Grimoire.PluginV2
                 if (set.left.kind != "field" && set.left.kind != "objectField")
                     throw new InvalidOperationException("Assignment requires a field.");
                 var field = Field(set.left, out var owner);
-                switch (set.op)
+                var op = set.op == "add" && IsObjectList(field) ? "append" : set.op;
+                switch (op)
                 {
                     case "equal": break;
                     case "add": value = AddToField(field, value); break;
                     case "append":
                     case "subtract":
                         var entries = field.ReferencedIds();
-                        if (!UpdateReferences(entries, (List<string>)value, set.op)) return;
+                        if (!UpdateReferences(entries, (List<string>)value, op)) return;
                         value = entries;
                         break;
                     default: throw new InvalidOperationException($"Unsupported assignment '{set.op}'.");
@@ -341,9 +388,9 @@ namespace Grimoire.PluginV2
                 }
             }
 
-            private bool Fail(string detail)
+            internal bool Fail(string detail)
             {
-                Debug.LogWarning($"[Grimoire Logic] {_link.ObjectKey}.{_function.name}: {detail}", _link);
+                Debug.LogWarning($"[Grimoire Logic] {(_link ? _link.ObjectKey : _snapshot.ObjectKey)}.{_function.name}: {detail}", _link);
                 return false;
             }
         }
