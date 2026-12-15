@@ -580,7 +580,7 @@ namespace Grimoire.PluginV2.Editor
 
                 if (dto.conditionOptions != null)
                 {
-                    foreach (var branch in dto.conditionOptions.Where(o => o != null).OrderBy(o => o.order_index ?? 0))
+                    foreach (var branch in dto.conditionOptions.Where(o => o != null))
                     {
                         node.conditionBranches.Add(new GrimoireDialogConditionBranch
                         {
@@ -809,6 +809,7 @@ namespace Grimoire.PluginV2.Editor
                 .Where(r => r != null && r.source == GrimoireDialogValueRef.SourceObjectField && !string.IsNullOrEmpty(r.objectId))
                 .ToList();
             var textRefs = new HashSet<GrimoireDialogValueRef>(nodeList.SelectMany(n => n.textRefs));
+            var collectionRefs = new HashSet<GrimoireDialogValueRef>(nodeList.Select(n => n.CollectionSubject));
             if (refs.Count == 0)
             {
                 return;
@@ -860,6 +861,11 @@ namespace Grimoire.PluginV2.Editor
                     .FirstOrDefault(f => f != null && f.id == reference.fieldId);
                 reference.fieldName = FirstNonEmpty(field?.label, LabelFieldPart(reference.label)) ?? "";
                 reference.fieldType = field?.kind ?? "";
+                if (collectionRefs.Contains(reference))
+                {
+                    reference.authoredEntries = loaded?.Snapshot?.CollectionEntries(reference.fieldId);
+                    reference.hasAuthoredCollection = reference.authoredEntries != null;
+                }
                 var authored = textRefs.Contains(reference)
                     ? ReadAuthoredDisplayText(field) ?? (field == null ? NullIfEmpty(reference.objectName) : null)
                     : ReadAuthoredFieldValue(field);

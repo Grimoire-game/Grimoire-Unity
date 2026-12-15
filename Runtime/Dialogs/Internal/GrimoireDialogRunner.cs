@@ -27,6 +27,8 @@ namespace Grimoire.PluginV2.Internal
 
         private readonly Stack<FunctionFrame> _calls = new Stack<FunctionFrame>();
         private int _playback;
+        private GrimoireObjectLink _startingReceiver;
+        private GrimoireObjectLink Receiver => InsideFunction ? _calls.Peek().receiver : _startingReceiver;
         internal bool InsideFunction => _calls.Count > 0;
         private readonly GrimoireDialogVariables _variables;
         private readonly HashSet<string> _pickedOptions = new HashSet<string>(StringComparer.Ordinal);
@@ -61,7 +63,9 @@ namespace Grimoire.PluginV2.Internal
 
         public event Action<GrimoireDialogEndReason> Ended;
 
-        public bool Start(GrimoireDialogAsset dialog, string startNode = null)
+        public bool Start(GrimoireDialogAsset dialog, string startNode = null) => Start(dialog, startNode, null);
+
+        internal bool Start(GrimoireDialogAsset dialog, string startNode, GrimoireObjectLink receiver)
         {
             if (dialog == null)
             {
@@ -69,6 +73,7 @@ namespace Grimoire.PluginV2.Internal
             }
 
             _playback++;
+            _startingReceiver = receiver;
             _calls.Clear();
             IsActive = true;
             CurrentNode = null;
@@ -278,7 +283,7 @@ namespace Grimoire.PluginV2.Internal
             var logic = definition?.Logic;
             var function = logic?.FindFunction(call.functionName);
             if (logic?.IsSupported != true || function == null || !string.IsNullOrEmpty(function.error)) return false;
-            if (!GrimoireDialogObjectResolver.TryFindLogicTarget(null, call.objectId, out var link, out var live))
+            if (!GrimoireDialogObjectResolver.TryFindLogicTarget(Receiver, call.objectId, out var link, out var live))
             {
                 WarnOnce("call:" + call.objectId, $"Cannot resolve a unique receiver for '{function.name}' on '{call.objectId}'.");
                 return false;
@@ -487,8 +492,8 @@ namespace Grimoire.PluginV2.Internal
 
         private GrimoireDialogLink ResolveCondition(GrimoireDialogAsset dialog, GrimoireDialogNode node)
         {
-            var subject = ResolveConditionSubject(dialog, node);
-
+            object subject = null;
+            List<string> entries = null;
             if (node.conditionBranches != null && node.conditionBranches.Count > 0)
             {
                 foreach (var branch in node.conditionBranches)
@@ -498,9 +503,20 @@ namespace Grimoire.PluginV2.Internal
                         continue;
                     }
 
-                    var compare = CompareValue(branch, dialog);
+                    bool matches;
+                    if (GrimoireDialogObjectResolver.IsObjectField(node.conditionSubjectRef) &&
+                        GrimoireDialogConditions.IsCollectionOperator(branch.op))
+                    {
+                        entries = entries ?? ReadCollection(node.conditionSubjectRef);
+                        matches = GrimoireDialogConditions.MatchesCollection(entries, branch.op, branch.value?.textValue);
+                    }
+                    else
+                    {
+                        subject = subject ?? ResolveConditionSubject(dialog, node);
+                        matches = GrimoireDialogConditions.Compare(subject, CompareValue(branch, dialog), branch.op);
+                    }
 
-                    if (GrimoireDialogConditions.Compare(subject, compare, branch.op))
+                    if (matches)
                     {
                         if (branch.link != null && !branch.link.IsEmpty)
                         {
@@ -509,19 +525,24 @@ namespace Grimoire.PluginV2.Internal
 
                         WarnOnce("nolink:" + dialog.DialogId + "/" + node.identifier,
                             $"Variable branch '{DescribeSubject(node)}' in '{dialog.DisplayName}' matched " +
-                            $"{branch.op} {DescribeValue(compare)}, but that branch is not connected. " +
+                            $"'{branch.op}', but that branch is not connected. " +
                             "Connect it in Grimoire, then click Update on the dialog.");
                         return node.next != null && !node.next.IsEmpty ? node.next : null;
                     }
                 }
 
-                WarnOnce("nomatch:" + dialog.DialogId + "/" + node.identifier,
-                    $"Condition '{DescribeSubject(node)}' in '{dialog.DisplayName}' had value {DescribeValue(subject)}, " +
-                    "and none of its branches matched, so the dialog ended. Add a fallback branch in Grimoire or check the value.");
-                return null;
+                return node.next;
             }
 
-            return GrimoireDialogConditions.ToBool(subject) ? node.whenTrue : node.whenFalse;
+            return GrimoireDialogConditions.ToBool(ResolveConditionSubject(dialog, node)) ? node.whenTrue : node.whenFalse;
+        }
+
+        private List<string> ReadCollection(GrimoireDialogValueRef reference)
+        {
+            if (string.IsNullOrEmpty(reference.objectId) || string.IsNullOrEmpty(reference.fieldId)) return null;
+            if (GrimoireDialogObjectResolver.TryFindLogicTarget(Receiver, reference.objectId, out _, out var snapshot))
+                return snapshot.CollectionEntries(reference.fieldId);
+            return reference.hasAuthoredCollection ? reference.authoredEntries : null;
         }
 
         private object ResolveConditionSubject(GrimoireDialogAsset dialog, GrimoireDialogNode node)
@@ -768,11 +789,6 @@ namespace Grimoire.PluginV2.Internal
             }
 
             return string.IsNullOrEmpty(node.conditionVariable) ? node.identifier : node.conditionVariable;
-        }
-
-        private static string DescribeValue(object value)
-        {
-            return value == null ? "empty" : $"'{GrimoireDialogConditions.AsString(value)}'";
         }
 
         private void WarnOnce(string key, string message)

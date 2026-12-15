@@ -160,6 +160,10 @@ namespace Grimoire.PluginV2
         /// <summary>Field kind in Grimoire ("boolean", "number", "text", "reference", ...), filled in on import.</summary>
         public string fieldType = "";
 
+        // Preserve the difference between an empty collection and an unavailable field.
+        public bool hasAuthoredCollection;
+        public List<string> authoredEntries;
+
         /// <summary>
         /// Object-field value copied at import. Used when play has no
         /// ObjectRuntime entry yet, matching the Grimoire play view which
@@ -290,6 +294,10 @@ namespace Grimoire.PluginV2
         public string conditionCheckVariable = "";
         public GrimoireDialogValueRef conditionSubjectRef = new GrimoireDialogValueRef();
         public GrimoireDialogValueRef conditionCheckRef = new GrimoireDialogValueRef();
+        internal GrimoireDialogValueRef CollectionSubject =>
+            conditionSubjectRef?.source == GrimoireDialogValueRef.SourceObjectField &&
+            conditionBranches?.Exists(b => b != null && Internal.GrimoireDialogConditions.IsCollectionOperator(b.op)) == true
+                ? conditionSubjectRef : null;
         public List<GrimoireDialogConditionBranch> conditionBranches = new List<GrimoireDialogConditionBranch>();
         public GrimoireDialogLink whenTrue = new GrimoireDialogLink();
         public GrimoireDialogLink whenFalse = new GrimoireDialogLink();

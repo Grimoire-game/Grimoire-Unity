@@ -25,6 +25,53 @@ namespace Grimoire.PluginV2.Editor
             return saved == listed ? Revision.Current : Revision.Changed;
         }
 
+        internal static Revision DialogRevision(GrimoireDialogAsset asset, string updatedAt,
+            IReadOnlyDictionary<string, ApiResult<GrimoireObjectSnapshot>> sources)
+        {
+            var revision = CompareRevision(asset, asset?.UpdatedAt, updatedAt);
+            if (revision != Revision.Current) return revision;
+            if (!asset.ImportedFunctionCalls) return Revision.Changed;
+
+            foreach (var node in asset.Nodes)
+            {
+                var call = node?.type == GrimoireDialogNodeType.FunctionCall ? node.functionCall : null;
+                var field = node?.CollectionSubject;
+                var id = call?.objectId ?? field?.objectId;
+                if (string.IsNullOrEmpty(id)) continue;
+                if (!sources.TryGetValue(id, out var view) || (!view.Success && view.HttpStatus != 404))
+                {
+                    revision = Revision.Unknown;
+                    continue;
+                }
+                var remote = view.Data;
+                if (call != null)
+                {
+                    var saved = asset.FunctionObject(id);
+                    if ((saved == null) != (remote == null)) return Revision.Changed;
+                    if (remote == null) continue;
+                    var sameRevision = saved.SyncedSourceRevision == remote.SyncedSourceRevision ||
+                        CompareRevision(true, saved.SyncedSourceRevision, remote.SyncedSourceRevision) == Revision.Current;
+                    if (!sameRevision || (saved.Logic?.version ?? 0) != (remote.Logic?.version ?? 0) ||
+                        FunctionBody(saved, call.functionName) != FunctionBody(remote, call.functionName))
+                        return Revision.Changed;
+                }
+                else
+                {
+                    var entries = remote?.CollectionEntries(field.fieldId);
+                    if (field.hasAuthoredCollection != (entries != null) ||
+                        entries != null && !entries.SequenceEqual(field.authoredEntries ?? Enumerable.Empty<string>()))
+                        return Revision.Changed;
+                }
+            }
+            return revision;
+        }
+
+        private static string FunctionBody(GrimoireObjectSnapshot source, string name)
+        {
+            var function = source.Logic?.FindFunction(name);
+            return function == null ? null : UnityEngine.JsonUtility.ToJson(function);
+        }
+
         internal static Revision ObjectRevision(ObjectSummary item, IEnumerable<GrimoireObjectLink> links)
         {
             var status = Revision.Untracked;

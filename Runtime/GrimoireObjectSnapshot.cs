@@ -322,6 +322,46 @@ namespace Grimoire.PluginV2
             return null;
         }
 
+        // Branches compare wire identities and individual entries. Display names, Code IDs
+        // and localized values are for rendering and can differ from the authored comparand.
+        internal List<string> CollectionEntries()
+        {
+            if (!Multiple) return null;
+            var entries = new List<string>();
+            switch (FieldType)
+            {
+                case "glossaryItem":
+                case "objectList":
+                case "types":
+                case "typesList":
+                    var kind = IsVariableField ? "type" : "object";
+                    foreach (var reference in References)
+                        if (reference != null && !string.IsNullOrWhiteSpace(reference.Id) &&
+                            (string.IsNullOrEmpty(reference.Kind) || reference.Kind == kind))
+                            entries.Add(reference.Id);
+                    return entries;
+                case "text":
+                case "short-text":
+                case "dictionary":
+                    foreach (var entry in Values)
+                    {
+                        if (string.IsNullOrWhiteSpace(entry)) continue;
+                        if (FieldType != "dictionary") entries.Add(entry);
+                        else
+                        {
+                            var split = entry.LastIndexOf(": ", StringComparison.Ordinal);
+                            if (split <= 0 || !double.TryParse(entry.Substring(split + 2), NumberStyles.Float,
+                                CultureInfo.InvariantCulture, out var number) || double.IsNaN(number) || double.IsInfinity(number)) continue;
+                            var label = entry.Substring(0, split).Trim();
+                            if (label.Length > 0) entries.Add(label);
+                        }
+                    }
+                    return entries;
+                default:
+                    return null;
+            }
+        }
+
         public bool IsReference =>
             string.Equals(_kind, "reference", StringComparison.OrdinalIgnoreCase);
 
@@ -453,6 +493,7 @@ namespace Grimoire.PluginV2
             }
             else if (GrimoireObjectCache.TryGet(id, out var snapshot) && snapshot != null)
             {
+                if (!string.IsNullOrEmpty(snapshot.ObjectId)) stub.Id = snapshot.ObjectId;
                 stub.Name = snapshot.Name;
                 stub.CodeId = snapshot.ObjectKey;
             }
@@ -597,6 +638,9 @@ namespace Grimoire.PluginV2
             return string.Equals(_objectId, idOrKey, StringComparison.OrdinalIgnoreCase)
                    || string.Equals(_objectKey, idOrKey, StringComparison.OrdinalIgnoreCase);
         }
+
+        internal List<string> CollectionEntries(string fieldId) =>
+            Fields.Find(field => field != null && field.FieldId == fieldId)?.CollectionEntries();
 
         public bool TryGetField(string name, out GrimoireCachedField field)
         {
