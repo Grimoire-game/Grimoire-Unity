@@ -122,10 +122,10 @@ namespace Grimoire.PluginV2.Editor
             }
 
             var linked = link.HasCode || !string.IsNullOrEmpty(link.CachedStringId);
-            if (linked && !string.IsNullOrEmpty(locale) && !link.HasTranslationFor(locale))
+            if (linked && resolved == GrimoireTextLink.NotTranslatedPlaceholder)
             {
                 EditorGUILayout.HelpBox(
-                    $"No '{locale}' copy on this string yet. Players fall back to the source text.",
+                    $"No '{locale}' copy on this string yet.",
                     MessageType.Info);
             }
         }

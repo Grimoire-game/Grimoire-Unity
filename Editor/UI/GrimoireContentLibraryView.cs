@@ -17,7 +17,7 @@ namespace Grimoire.PluginV2.Editor
     /// A single, dockable browser for the selected game's objects, dialogs and
     /// variables. The same window is used as a constrained picker by inspectors.
     /// </summary>
-    internal sealed class GrimoireContentLibraryView
+    internal sealed partial class GrimoireContentLibraryView
     {
         private enum Kind { Object, Dialog, Variable, DialogVariable }
 
@@ -82,6 +82,7 @@ namespace Grimoire.PluginV2.Editor
         private string _detailFailedId;
         private string _message;
         private string _bindMessage;
+        private Label _bindStatus;
         private string _bindItemId;
         private string _search = "";
         private string _folder = AllFolder;
@@ -1064,6 +1065,7 @@ namespace Grimoire.PluginV2.Editor
 
         private void RenderItems()
         {
+            SceneBindingChoicesChanged?.Invoke();
             if (_root == null || _resultList == null) return;
             if (!_folders.Contains(_folder)) _folder = AllFolder;
             _visible.Clear();
@@ -1189,6 +1191,7 @@ namespace Grimoire.PluginV2.Editor
         private void RenderDetail()
         {
             if (_detailContent == null) return;
+            _bindStatus = null;
             _detailContent.Clear();
             var item = SelectedItem();
             if (item == null)
@@ -1358,7 +1361,8 @@ namespace Grimoire.PluginV2.Editor
                 actions.Add(remove);
             }
             _detailContent.Add(actions);
-            if (_bindTarget == target && _bindItemId == item.Id && !string.IsNullOrEmpty(_bindMessage)) Info(_bindMessage);
+            if (_bindTarget == target && _bindItemId == item.Id && !string.IsNullOrEmpty(_bindMessage))
+                _bindStatus = DetailLabel(_bindMessage, "info-box");
         }
 
         private static bool IsSceneTarget(GameObject target) => target != null && target.scene.IsValid() &&
@@ -1380,7 +1384,9 @@ namespace Grimoire.PluginV2.Editor
             return null;
         }
 
-        private async void ChangeSceneBinding(GameObject target, Item item, bool remove)
+        internal string SceneBindingMessageFor(GameObject target) => _bindTarget == target ? _bindMessage : null;
+
+        private async void ChangeSceneBinding(GameObject target, Item item, bool remove, Action bindingChanged = null)
         {
             if (_binding || !IsSceneTarget(target) || target != Selection.activeGameObject ||
                 GrimoireGameEngineSync.IsPlayModeBlocked || GrimoireContentSync.IsRunning || GrimoireContentSync.IsSyncingItem) return;
@@ -1407,8 +1413,10 @@ namespace Grimoire.PluginV2.Editor
             _bindItemId = item.Id;
             _bindMessage = remove ? $"Removing the link from '{target.name}'…" : $"Linking '{target.name}' to '{item.Name}'…";
             RenderDetail();
+            string localResult = null;
             try
             {
+                bindingChanged?.Invoke();
                 if (remove)
                 {
                     var kept = RemoveSceneLink(link);
@@ -1421,7 +1429,12 @@ namespace Grimoire.PluginV2.Editor
                         _bindMessage = "Sign in to the selected workspace and try again.";
                         return;
                     }
-                    var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(gameId, item.Object.id);
+                    var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(gameId, item.Object.id,
+                        progress: message =>
+                        {
+                            _bindMessage = message;
+                            if (_bindStatus != null) _bindStatus.text = message;
+                        });
                     if (!loaded.Success)
                     {
                         _bindMessage = $"Could not load '{item.Name}': {loaded.Error}";
@@ -1439,29 +1452,36 @@ namespace Grimoire.PluginV2.Editor
                     _bindMessage = $"Linked '{target.name}' to '{item.Name}'.";
                 }
 
+                localResult = _bindMessage;
+                _bindMessage = localResult + " Syncing scene binding with Grimoire…";
+                if (_active) RenderDetail();
+                if (_active && target != null && target == Selection.activeGameObject) bindingChanged?.Invoke();
                 if (!string.IsNullOrEmpty(previous.ObjectId) &&
                     (remove || !string.Equals(previous.ObjectId, item.Object.id, StringComparison.OrdinalIgnoreCase)))
                 {
                     var removed = await GrimoireGameEngineSync.RemoveAsync(null, previous);
-                    if (!removed.Success) _bindMessage += $" Previous scene binding cleanup failed: {removed.Error}";
+                    if (!removed.Success) localResult += $" Previous scene binding cleanup failed: {removed.Error}";
                 }
                 if (!remove && link != null && link.CachedObjectId == item.Object.id && GrimoireContentSync.CanApply(context))
                 {
                     var upsert = await GrimoireGameEngineSync.UpsertAsync(link);
                     if (upsert.Success && link != null && link.CachedObjectId == item.Object.id)
                         GrimoireGameEngineSyncHooks.Remember(link);
-                    if (!upsert.Success) _bindMessage += $" Scene sync failed: {upsert.Error}";
+                    if (!upsert.Success) localResult += $" Scene sync failed: {upsert.Error}";
                 }
+                _bindMessage = localResult;
             }
             catch (Exception ex)
             {
-                _bindMessage += " " + ex.Message;
+                _bindMessage = localResult == null ? $"Could not change the scene link: {ex.Message}" :
+                    $"{localResult} Scene sync failed: {ex.Message}";
             }
             finally
             {
                 _binding = false;
                 if (syncStarted) GrimoireContentSync.EndItemSync();
                 if (_active) RenderDetail();
+                if (_active && target != null && target == Selection.activeGameObject) bindingChanged?.Invoke();
             }
         }
 
@@ -1665,11 +1685,12 @@ namespace Grimoire.PluginV2.Editor
             }
         }
 
-        private void DetailLabel(string value, string className)
+        private Label DetailLabel(string value, string className)
         {
             var label = new Label(value ?? "");
             label.AddToClassList(className);
             _detailContent.Add(label);
+            return label;
         }
 
         private void Section(string title)

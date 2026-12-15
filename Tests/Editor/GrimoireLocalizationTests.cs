@@ -26,14 +26,16 @@ namespace Grimoire.PluginV2.Tests
                 library.SetSyncedData("game", new List<GrimoireStringEntry>
                 {
                     new GrimoireStringEntry("first", "general/UI_Start_001", "UI_Start_001", "Start",
-                        new List<GrimoireLocalizedText> { new GrimoireLocalizedText("nl", "Starten") }),
+                        new List<GrimoireLocalizedText> { new GrimoireLocalizedText("nl", "Sta<br />op<br>") }, "de"),
                     new GrimoireStringEntry("second", "menu/UI_Start_001", "UI_Start_001", "Start menu",
                         new List<GrimoireLocalizedText>()),
                 });
                 GrimoireStrings.Library = library;
 
-                Assert.AreEqual("Starten", GrimoireStrings.Get("general/UI_Start_001", "nl"));
-                Assert.AreEqual("Start", GrimoireStrings.Get("first", "fr"));
+                Assert.AreEqual("Sta\nop", GrimoireStrings.Get("general/UI_Start_001", "nl"));
+                Assert.AreEqual("Start", GrimoireStrings.Get("first", "DE"));
+                Assert.IsTrue(GrimoireStrings.TryGet("first", out var missing, "fr"));
+                Assert.AreEqual("-no translation yet-", missing);
                 Assert.IsFalse(GrimoireStrings.TryGet("UI_Start_001", out _));
             }
             finally
@@ -113,34 +115,76 @@ namespace Grimoire.PluginV2.Tests
             Assert.AreEqual("Glücklich", element.GetDisplayName("de"));
         }
 
-        [Test]
-        public void DialogLocalizationFallsBackToSource()
+        [TestCase("Ja, ik zou het graag oprapen<br>", "Ja, ik zou het graag oprapen")]
+        [TestCase("One<BR/>Two<br />Three<br> \t<BR/>\r\n", "One\nTwo\nThree")]
+        [TestCase("<b>One</b><br><br>Two", "<b>One</b>\n\nTwo")]
+        [TestCase("One\r\nTwo\n", "One\r\nTwo\n")]
+        [TestCase(" \t", "-no translation yet-")]
+        [TestCase("<br><br />", "-no translation yet-")]
+        [TestCase(null, "-no translation yet-")]
+        public void DialogAndStringLookupsFormatTranslatedText(string translation, string expected)
         {
             var rows = new List<GrimoireDialogTranslation>
             {
-                new GrimoireDialogTranslation { languageCode = "de", text = "Weiter" },
+                new GrimoireDialogTranslation { languageCode = "nl", text = translation },
             };
+            var entry = new GrimoireStringEntry("test", "test", "test", "Source",
+                new List<GrimoireLocalizedText> { new GrimoireLocalizedText("nl", translation) });
 
-            Assert.AreEqual("Weiter", GrimoireDialogLocalization.Text("Continue", rows, "de"));
-            Assert.AreEqual("Continue", GrimoireDialogLocalization.Text("Continue", rows, "fr"));
+            Assert.AreEqual(expected, GrimoireDialogLocalization.Text("Source", rows, "NL"));
+            Assert.AreEqual(expected, entry.GetText("NL"));
         }
 
         [Test]
-        public void ApiStringPreviewUsesSelectedTranslationAndSourceFallback()
+        public void DialogDistinguishesSourceLanguageFromMissingTranslation()
+        {
+            const string source = "Die Tür<br>ist offen.<br>";
+            Assert.AreEqual("Die Tür\nist offen.", GrimoireDialogLocalization.Text(source, null, ""));
+            Assert.AreEqual("Die Tür\nist offen.", GrimoireDialogLocalization.Text(source, null, "DE", "de"));
+            Assert.AreEqual("-no translation yet-", GrimoireDialogLocalization.Text(source, null, "en", "de"));
+        }
+
+        [Test]
+        public void ApiStringPreviewFormatsTranslationsAndMarksEmptyCopy()
         {
             var resource = new StringResource
             {
                 source_text = "Hello",
                 translations = new[]
                 {
-                    new StringTranslation { language_code = "nl", translated_text = "Hallo" },
+                    new StringTranslation { language_code = "nl", translated_text = "Hallo<br>" },
                     new StringTranslation { language_code = "fr", translated_text = "" },
                 },
             };
 
             Assert.AreEqual("Hallo", GrimoireTranslationCatalog.DisplayText(resource, "NL"));
-            Assert.AreEqual("Hello", GrimoireTranslationCatalog.DisplayText(resource, "fr"));
+            Assert.AreEqual("-no translation yet-", GrimoireTranslationCatalog.DisplayText(resource, "fr"));
             Assert.AreEqual("Hello", GrimoireTranslationCatalog.DisplayText(resource, ""));
+        }
+
+        [Test]
+        public void LinkedStringPreviewAndRuntimeUseTheLocalCopyForDisplay()
+        {
+            var gameObject = new GameObject("localized-text");
+            try
+            {
+                var link = gameObject.AddComponent<GrimoireTextLink>();
+                link.SourceLanguage = "en";
+                link.SourceText = "Open<br>";
+                link.ReplaceTranslations(new List<GrimoireLinkedTranslation>
+                {
+                    new GrimoireLinkedTranslation { LanguageCode = "nl", LocalText = "Doe<br>open<br>" },
+                });
+                Assert.AreEqual("Doe\nopen", link.GetResolvedText("nl"));
+                Assert.AreEqual("Doe\nopen", link.GetPreviewText("nl"));
+                Assert.AreEqual("Doe<br>open<br>", link.Translations[0].LocalText);
+                Assert.AreEqual("Open", link.GetResolvedText("en"));
+                Assert.AreEqual("-no translation yet-", link.GetResolvedText("fr"));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(gameObject);
+            }
         }
 
         [Test]

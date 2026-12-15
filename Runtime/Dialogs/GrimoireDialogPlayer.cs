@@ -343,7 +343,7 @@ namespace Grimoire.PluginV2
                     _runner.ResolveText(
                         current,
                         node,
-                        GrimoireDialogLocalization.Text(option.text, option.translations, activeLanguage),
+                        GrimoireDialogLocalization.Text(option.text, option.translations, activeLanguage, current.SourceLanguage),
                         activeLanguage),
                     option.id,
                     option.stringId));
@@ -351,16 +351,17 @@ namespace Grimoire.PluginV2
 
             var isContext = node.type == GrimoireDialogNodeType.Context;
             var isLast = node.type == GrimoireDialogNodeType.End || (choices.Count == 0 && node.next.IsEmpty);
+            var hasPrompt = !string.IsNullOrEmpty(node.stringId) || !string.IsNullOrEmpty(node.text) ||
+                node.translations?.Count > 0;
+            var prompt = hasPrompt
+                ? GrimoireDialogLocalization.Text(node.text, node.translations, activeLanguage, current.SourceLanguage)
+                : "";
             return new DialogLine(
                 current,
                 node.identifier,
                 isContext ? "" : ResolveSpeakerName(node, activeLanguage),
                 isContext ? "" : node.speakerId,
-                _runner.ResolveText(
-                    current,
-                    node,
-                    GrimoireDialogLocalization.Text(node.text, node.translations, activeLanguage),
-                    activeLanguage),
+                _runner.ResolveText(current, node, prompt, activeLanguage),
                 isContext ? "" : GrimoireDialogLocalization.Voice(node.voiceUrl, node.translations, activeLanguage),
                 choices,
                 isLast,

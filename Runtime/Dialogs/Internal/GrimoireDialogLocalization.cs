@@ -15,11 +15,15 @@ namespace Grimoire.PluginV2.Internal
             return GrimoireLocalization.ResolveLanguage(languageOverride);
         }
 
-        /// <summary>Translated text, falling back to the source text when missing.</summary>
+        /// <summary>Display text for a dialogue line or choice.</summary>
         public static string Text(string sourceText, List<GrimoireDialogTranslation> translations, string language)
+            => Text(sourceText, translations, language, null);
+
+        internal static string Text(string sourceText, List<GrimoireDialogTranslation> translations,
+            string language, string sourceLanguage)
         {
             var row = Find(translations, language);
-            return row != null && !string.IsNullOrEmpty(row.text) ? row.text : sourceText ?? "";
+            return GrimoireLocalization.DisplayText(sourceText, row?.text, language, sourceLanguage);
         }
 
         public static string Voice(string sourceVoiceUrl, List<GrimoireDialogTranslation> translations, string language)

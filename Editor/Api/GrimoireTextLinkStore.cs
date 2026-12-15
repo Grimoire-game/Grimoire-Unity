@@ -36,6 +36,11 @@ namespace Grimoire.PluginV2.Editor
             GrimoireTextLink link,
             StringResource resource,
             bool preserveLocalEdits = true)
+            => ApplyFromResource(link, resource, preserveLocalEdits,
+                GrimoireGameLanguages.IsLoaded ? GrimoireGameLanguages.DefaultLanguage : null);
+
+        internal static void ApplyFromResource(
+            GrimoireTextLink link, StringResource resource, bool preserveLocalEdits, string sourceLanguage)
         {
             if (link == null || resource == null)
             {
@@ -54,6 +59,7 @@ namespace Grimoire.PluginV2.Editor
             }
 
             Undo.RecordObject(link, "Update Grimoire text link");
+            if (sourceLanguage != null) link.SourceLanguage = sourceLanguage;
             link.CachedStringId = resource.id;
             link.GrimoireSourceText = resource.source_text ?? "";
             link.SourceText = preserveLocalEdits && link.IsSourceDeviated

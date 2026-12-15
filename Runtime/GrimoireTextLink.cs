@@ -13,8 +13,8 @@ namespace Grimoire.PluginV2
     [DisallowMultipleComponent]
     public class GrimoireTextLink : MonoBehaviour
     {
-        /// <summary>Editor preview stand-in for a locale that has no copy yet.</summary>
-        public const string NotTranslatedPlaceholder = "not translated";
+        /// <summary>Displayed when a selected translation is missing.</summary>
+        public const string NotTranslatedPlaceholder = GrimoireLocalization.MissingTranslation;
 
         [SerializeField]
         [Tooltip("Grimoire string code — typically the abbrev (e.g. WELCOME) or string UUID.")]
@@ -34,6 +34,9 @@ namespace Grimoire.PluginV2
 
         [SerializeField]
         private string _sourceText = "";
+
+        [SerializeField, HideInInspector] private string _sourceLanguage = "";
+        internal string SourceLanguage { get => _sourceLanguage; set => _sourceLanguage = value ?? ""; }
 
         [SerializeField]
         [HideInInspector]
@@ -173,45 +176,13 @@ namespace Grimoire.PluginV2
         /// <summary>Resolved copy for <paramref name="languageCode"/> (empty = source text).</summary>
         public string GetResolvedText(string languageCode = null)
         {
-            var locale = string.IsNullOrWhiteSpace(languageCode) ? null : languageCode.Trim();
-            if (string.IsNullOrEmpty(locale))
-            {
-                return _sourceText ?? "";
-            }
-
-            if (_translations != null)
-            {
-                for (var i = 0; i < _translations.Count; i++)
-                {
-                    var row = _translations[i];
-                    if (row != null &&
-                        string.Equals(row.LanguageCode, locale, StringComparison.OrdinalIgnoreCase))
-                    {
-                        return !string.IsNullOrEmpty(row.LocalText)
-                            ? row.LocalText
-                            : _sourceText ?? "";
-                    }
-                }
-            }
-
-            return _sourceText ?? "";
+            var locale = languageCode?.Trim();
+            TryGetTranslation(locale, out var row);
+            return GrimoireLocalization.DisplayText(_sourceText, row?.LocalText, locale, _sourceLanguage);
         }
 
-        /// <summary>
-        /// Editor preview copy. Where <see cref="GetResolvedText"/> falls back to
-        /// the source text, this returns <see cref="NotTranslatedPlaceholder"/> so
-        /// an untranslated locale is visible instead of looking already localized.
-        /// </summary>
-        public string GetPreviewText(string languageCode = null)
-        {
-            var locale = string.IsNullOrWhiteSpace(languageCode) ? "" : languageCode.Trim();
-            if (locale.Length == 0)
-            {
-                return _sourceText ?? "";
-            }
-
-            return HasTranslationFor(locale) ? GetResolvedText(locale) : NotTranslatedPlaceholder;
-        }
+        /// <summary>Display the same copy as the runtime UI.</summary>
+        public string GetPreviewText(string languageCode = null) => GetResolvedText(languageCode);
 
         /// <summary>True when <paramref name="languageCode"/> has non-empty copy cached here.</summary>
         public bool HasTranslationFor(string languageCode)
@@ -250,6 +221,7 @@ namespace Grimoire.PluginV2
         public void ClearCachedText()
         {
             _sourceText = "";
+            _sourceLanguage = "";
             _grimoireSourceText = "";
             _characterLimit = 0;
             _translations?.Clear();
@@ -257,9 +229,6 @@ namespace Grimoire.PluginV2
 
         /// <summary>
         /// Apply <see cref="GetResolvedText"/> to UI components on this GameObject.
-        /// Edit Mode previews use <see cref="GetPreviewText"/> instead, so a missing
-        /// translation is visible while authoring without shipping the placeholder
-        /// to players.
         /// </summary>
         public void ApplyResolvedText(string languageCode = null)
         {
@@ -273,14 +242,6 @@ namespace Grimoire.PluginV2
             {
                 locale = ResolveActiveLanguage();
             }
-
-#if UNITY_EDITOR
-            if (!Application.isPlaying)
-            {
-                GrimoireTextTarget.TryApply(gameObject, GetPreviewText(locale));
-                return;
-            }
-#endif
 
             GrimoireTextTarget.TryApply(gameObject, GetResolvedText(locale));
         }

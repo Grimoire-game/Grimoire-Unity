@@ -224,7 +224,8 @@ namespace Grimoire.PluginV2.Editor
                     data.speakerMode,
                     startById[pair.Key],
                     BuildVariables(data.variables),
-                    builtNodes[pair.Key]);
+                    builtNodes[pair.Key],
+                    catalog?.SourceLanguage);
                 assets[pair.Key] = asset;
             }
 

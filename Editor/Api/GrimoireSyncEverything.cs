@@ -233,7 +233,7 @@ namespace Grimoire.PluginV2.Editor
                 }
 
                 GrimoireTextLinkStore.ApplyFromResource(
-                    link, resource, preserveLocalEdits: true);
+                    link, resource, preserveLocalEdits: true, sourceLanguage: catalog.SourceLanguage);
                 summary.TextLinks++;
             }
 

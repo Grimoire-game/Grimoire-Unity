@@ -153,8 +153,7 @@ namespace Grimoire.PluginV2.Editor
                 link => link == _link ? _document : null,
                 link => link == _link ? _error ?? (_loading ? _statusMessage : null) : null,
                 DrawSceneObjectDetailTab,
-                RefreshObject,
-                () => OpenLibrary());
+                OnSelectionChanged);
             _stringsView = new GrimoireStringsView();
 
             _syncPanel = new GrimoireSyncPanel();
@@ -320,7 +319,7 @@ namespace Grimoire.PluginV2.Editor
             _libraryView = new GrimoireContentLibraryView();
             _libraryView.Activate();
             _libraryView.Build(_libraryHost, true);
-            _sceneView?.Build(_sceneHost);
+            _sceneView?.Build(_sceneHost, _libraryView);
             _stringsView?.Build(_stringsHost);
             OnContentSyncChanged();
             _workspaceRoot.RegisterCallback<GeometryChangedEvent>(evt =>

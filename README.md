@@ -298,9 +298,10 @@ lookup call. The game string library is saved by **Sync everything** at
 var label = Grimoire.PluginV2.GrimoireStrings.Get("general/UI_Start_001");
 ```
 
-The lookup follows the active game language and falls back to source text when
-that translation is missing. A specific language can be passed as the second
-argument.
+The lookup follows the active game language. Pass a language code as the second
+argument to select one explicitly. The source language shows the original copy.
+A missing or blank translation displays `-no translation yet-`. Internal
+`<br>` tags become line breaks and trailing break tags are removed.
 
 **Game language** is selected once in Grimoire Connect **Settings**. Scene shows
 the active language as read only. The dropdown offers the languages configured
@@ -314,12 +315,10 @@ for the selected game in Grimoire (Settings > Game Management), read from
 - updates the copy shown on Unity UI Text / TextMesh Pro targets and translated
   strings in Content Library, Dialogs, and Variables.
 
-Links without copy for the chosen language preview as `not translated`, so gaps
-are visible while authoring; players still fall back to the source text.
-
-Use **Refresh game languages and translations** in Settings after editing
-translations on the web. Missing translations show source text in content
-details; scene Text Links show `not translated` while authoring.
+Scene Text Links use the same formatting and missing-translation marker in the
+editor and in builds. Use **Refresh game languages and translations** in Settings
+after editing translations on the web. For assets synced with an earlier plugin
+version, run **Sync everything** once to record the game's source language code.
 
 ### Scene object details
 
@@ -361,6 +360,10 @@ View** (speaker name, line, Continue button, one button per answer). An
 EventSystem is added when the scene has none. That single player plays every
 dialog; when the scene already has one, the button selects it instead.
 
+The default view focuses **Continue** or the first answer. Use the arrow keys
+to move between answers and press **Space** or **Enter** to activate the
+focused button. On the final line, the same keys activate **Close**.
+
 **Import** saves the dialog as an asset in `Assets/GrimoireDialogs/`. The asset
 contains the full node graph, the translations of every line and answer, and
 the speaker names. Builds read only this asset, so players never sign in or go
@@ -375,7 +378,8 @@ Import the dialog before using it in a build.
 
 The language follows the Connect game language in the editor and the language
 selected by `GrimoireBootstrap` in builds. Set **Language** on the player to
-force one. Lines without a translation fall back to the source text. Calling
+force one. Lines and answer choices display `-no translation yet-` when the
+selected translation is missing. Calling
 `GrimoireBootstrap.ChangeLanguage` reapplies text links and republishes the
 current dialog line immediately.
 

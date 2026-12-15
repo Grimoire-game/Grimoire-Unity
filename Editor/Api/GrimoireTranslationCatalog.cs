@@ -107,17 +107,12 @@ namespace Grimoire.PluginV2.Editor
         /// <summary>Resolve one API string for the editor's game language.</summary>
         public static string DisplayText(StringResource resource, string languageCode, string fallback = null)
         {
-            if (resource == null) return fallback ?? "";
-            var source = resource.source_text ?? fallback ?? "";
-            if (string.IsNullOrWhiteSpace(languageCode)) return source;
-            foreach (var row in resource.translations ?? Array.Empty<StringTranslation>())
-            {
-                if (row != null &&
-                    string.Equals(row.language_code, languageCode.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                    !string.IsNullOrEmpty(row.translated_text))
-                    return row.translated_text;
-            }
-            return source;
+            var language = languageCode?.Trim();
+            var row = Array.Find(resource?.translations ?? Array.Empty<StringTranslation>(),
+                candidate => candidate != null && !string.IsNullOrEmpty(candidate.translated_text) &&
+                    string.Equals(candidate.language_code, language, StringComparison.OrdinalIgnoreCase));
+            return GrimoireLocalization.DisplayText(resource?.source_text ?? fallback,
+                row?.translated_text, language, GrimoireGameLanguages.DefaultLanguage);
         }
 
         public static async Task<ApiResult<GrimoireTranslationCatalog>> LoadAsync(

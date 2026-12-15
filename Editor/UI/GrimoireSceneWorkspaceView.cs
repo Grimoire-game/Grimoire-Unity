@@ -33,8 +33,8 @@ namespace Grimoire.PluginV2.Editor
         private readonly HashSet<string> _kinds = new HashSet<string>();
         private readonly Func<GrimoireObjectLink, ObjectViewDocument> _documentFor;
         private readonly Action<int> _drawObjectTab;
-        private readonly Action _refreshObject;
-        private readonly Action _openLibrary;
+        private readonly Action _bindingChanged;
+        private GrimoireContentLibraryView _library;
         private readonly Func<GrimoireObjectLink, string> _statusFor;
 
         private VisualElement _root;
@@ -60,14 +60,12 @@ namespace Grimoire.PluginV2.Editor
             Func<GrimoireObjectLink, ObjectViewDocument> documentFor,
             Func<GrimoireObjectLink, string> statusFor,
             Action<int> drawObjectTab,
-            Action refreshObject,
-            Action openLibrary)
+            Action bindingChanged)
         {
             _documentFor = documentFor;
             _statusFor = statusFor;
             _drawObjectTab = drawObjectTab;
-            _refreshObject = refreshObject;
-            _openLibrary = openLibrary;
+            _bindingChanged = bindingChanged;
         }
 
         internal void Activate()
@@ -139,8 +137,9 @@ namespace Grimoire.PluginV2.Editor
             }
         }
 
-        internal void Build(VisualElement host)
+        internal void Build(VisualElement host, GrimoireContentLibraryView library)
         {
+            _library = library;
             _root = host;
             _root.Clear();
             _root.AddToClassList("grimoire-scene");
@@ -605,6 +604,8 @@ namespace Grimoire.PluginV2.Editor
             }) { text = "Open Inspector" });
             _detail.Add(actions);
 
+            var bindingMessage = _library.SceneBindingMessageFor(selected);
+            if (!string.IsNullOrEmpty(bindingMessage)) Info(bindingMessage);
             if (link != null && link.IsLinked) RenderObjectDetail(selected, link);
             else if (textLink != null) RenderTextDetail(selected, textLink);
             else RenderUnlinkedDetail(selected);
@@ -727,7 +728,8 @@ namespace Grimoire.PluginV2.Editor
             linkCard.Add(Label("Ready to bind", "scene-link-name"));
             linkCard.Add(Label("Choose a Grimoire object to show its values here.", "scene-muted"));
             _detail.Add(linkCard);
-            var bind = new Button(_openLibrary) { text = "Bind from Content Library" };
+            var bind = new Button { text = "Bind Grimoire object ▾", tooltip = "Search Content Library objects to bind to " + selected.name };
+            bind.clicked += () => _library.ShowSceneBindingPicker(bind.worldBound, selected, _bindingChanged);
             bind.AddToClassList("scene-primary");
             _detail.Add(bind);
             Section("Scene instance");
