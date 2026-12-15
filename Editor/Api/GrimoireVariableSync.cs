@@ -84,7 +84,8 @@ namespace Grimoire.PluginV2.Editor
             return Save(library, saveAssets);
         }
 
-        internal static async Task<ApiResult<VariableResource>> SyncOneAsync(string gameId, string variableId)
+        internal static async Task<ApiResult<VariableResource>> SyncOneAsync(string gameId, string variableId,
+            GrimoireTranslationCatalog catalog = null)
         {
             var context = GrimoireContentSync.CurrentContext();
             if (!await GrimoireAuthSession.EnsureFreshTokenAsync())
@@ -92,8 +93,7 @@ namespace Grimoire.PluginV2.Editor
             var result = await GrimoireApiClient.GetVariableAsync(gameId, variableId);
             if (!result.Success) return result;
 
-            GrimoireTranslationCatalog catalog = null;
-            if (result.Data.elements?.Any(e => !string.IsNullOrEmpty(e?.string_id)) == true)
+            if (catalog == null && result.Data.elements?.Any(e => !string.IsNullOrEmpty(e?.string_id)) == true)
             {
                 var translations = await GrimoireTranslationCatalog.LoadAsync(gameId);
                 if (!translations.Success)

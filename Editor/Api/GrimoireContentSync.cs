@@ -14,6 +14,7 @@ namespace Grimoire.PluginV2.Editor
 
         private static string _runningContext;
         private static string _itemContext;
+        private static bool _syncingChanges;
 
         public static event Action Changed;
         public static event Action Completed;
@@ -43,6 +44,11 @@ namespace Grimoire.PluginV2.Editor
             var context = CurrentContext();
             SessionState.SetString(SessionKey, context);
             StartSync(context);
+        }
+
+        internal static void PullChanges(GrimoireSyncChanges changes)
+        {
+            if (CanPull && changes.Count > 0) StartSync(CurrentContext(), changes);
         }
 
         private static void OnContextChanged()
@@ -84,7 +90,8 @@ namespace Grimoire.PluginV2.Editor
             if (switchedWorkspace) OnContextChanged();
         }
 
-        internal static bool ItemPullInterrupted => IsSyncingItem && !CanApply(_itemContext);
+        internal static bool ItemPullInterrupted => (IsSyncingItem && !CanApply(_itemContext)) ||
+            (_syncingChanges && !CanApply(_runningContext));
 
         internal static bool CanApply(string context) => GrimoireSettings.IsConfigured &&
             !EditorApplication.isPlayingOrWillChangePlaymode && CurrentContext() == context;
@@ -100,9 +107,10 @@ namespace Grimoire.PluginV2.Editor
                 EditorApplication.delayCall += CheckInitialSync;
         }
 
-        private static async void StartSync(string context)
+        private static async void StartSync(string context, GrimoireSyncChanges changes = null)
         {
             _runningContext = context;
+            _syncingChanges = changes != null;
             IsRunning = true;
             Progress = 0f;
             Message = "Preparing Grimoire content…";
@@ -113,22 +121,26 @@ namespace Grimoire.PluginV2.Editor
 
             try
             {
-                var result = await GrimoireSyncEverything.RunAsync((message, amount) =>
+                bool ReportProgress(string message, float amount)
                 {
                     Message = message;
                     Progress = Mathf.Clamp01(amount);
                     Changed?.Invoke();
-                    return !GrimoireSettings.IsConfigured || CurrentContext() != context;
-                });
+                    return !CanApply(context);
+                }
+
+                var result = changes == null ? await GrimoireSyncEverything.RunAsync(ReportProgress) :
+                    await changes.RunAsync(GrimoireSettings.GameId, ReportProgress);
 
                 if (!result.Success)
                     Error = result.Error ?? "The content pull failed.";
                 else if (result.Data.Cancelled)
-                    Message = "Content pull stopped because the selected game changed.";
+                    Summary = "Content pull stopped because the workspace or editor mode changed.";
                 else
                 {
-                    Summary = result.Data.ToString();
-                    if (result.Data.Errors.Count == 0 && CurrentContext() == context)
+                    Summary = changes == null ? result.Data.ToString() :
+                        $"Synced {result.Data.Variables} variables, {result.Data.Dialogs} dialogs and {result.Data.Objects} objects.";
+                    if (changes == null && result.Data.Errors.Count == 0 && CurrentContext() == context)
                         EditorPrefs.SetString(LastFullPullKey, context);
                     if (result.Data.Errors.Count > 0)
                         Error = string.Join("\n", result.Data.Errors);
@@ -146,11 +158,12 @@ namespace Grimoire.PluginV2.Editor
             finally
             {
                 IsRunning = false;
+                _syncingChanges = false;
                 _runningContext = null;
                 Changed?.Invoke();
                 Completed?.Invoke();
                 if (GrimoireSettings.IsConfigured &&
-                    (CurrentContext() != context || SessionState.GetString(SessionKey, "") != context))
+                    (CurrentContext() != context || (changes == null && SessionState.GetString(SessionKey, "") != context)))
                 {
                     EditorApplication.delayCall -= CheckInitialSync;
                     EditorApplication.delayCall += CheckInitialSync;
@@ -160,7 +173,7 @@ namespace Grimoire.PluginV2.Editor
 
         private static void OnBeforeAssemblyReload()
         {
-            if (IsRunning && SessionState.GetString(SessionKey, "") == _runningContext)
+            if (IsRunning && !_syncingChanges && SessionState.GetString(SessionKey, "") == _runningContext)
                 SessionState.EraseString(SessionKey);
         }
     }

@@ -283,11 +283,7 @@ namespace Grimoire.PluginV2.Editor
                     continue;
                 }
 
-                GrimoireLinkedFieldStore.ApplyFromDocument(
-                    link,
-                    refreshed.Data.Source,
-                    preserveLocalEdits: true,
-                    localizedSnapshot: CloneSnapshot(refreshed.Data.Snapshot));
+                GrimoireLinkedFieldStore.ApplyLoadedObject(link, refreshed.Data, preserveLocalEdits: true, clone: true);
                 if (refreshed.Data.Source?.@object != null)
                 {
                     GrimoireObjectKeyResolver.RememberSummary(
@@ -329,7 +325,7 @@ namespace Grimoire.PluginV2.Editor
                     if (link == null || link.CachedObjectId != objectId) break;
                     if (nested.Success)
                     {
-                        link.RememberNestedSnapshot(CloneSnapshot(nested.Data.Snapshot));
+                        link.RememberNestedSnapshot(GrimoireLinkedFieldStore.CloneSnapshot(nested.Data.Snapshot));
                         summary.NestedObjects++;
                     }
                     else
@@ -383,45 +379,39 @@ namespace Grimoire.PluginV2.Editor
                 : link.HasKey && string.Equals(link.ObjectKey, item.code_id, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static async Task<ApiResult<ObjectViewDocument>> SyncSceneObjectAsync(string gameId, ObjectSummary item)
+        internal static async Task<ApiResult<ObjectViewDocument>> SyncSceneObjectAsync(string gameId, ObjectSummary item,
+            GrimoireTranslationCatalog catalog = null, IReadOnlyDictionary<string, GrimoireDialogAsset> syncedDialogs = null,
+            Predicate<GrimoireObjectLink> includeLink = null)
         {
             var context = GrimoireContentSync.CurrentContext();
             if (!await GrimoireAuthSession.EnsureFreshTokenAsync())
                 return ApiResult<ObjectViewDocument>.Fail("Your Grimoire session has expired. Sign in again.");
             var links = new List<GrimoireObjectLink>();
             GrimoireGameEngineDirtyTracker.CollectSceneLinks(links);
-            var targets = links.Where(link => MatchesObject(link, item)).ToList();
+            bool IsTarget(GrimoireObjectLink link) => MatchesObject(link, item) && (includeLink == null || includeLink(link));
+            var targets = links.Where(IsTarget).ToList();
             if (targets.Count == 0) return ApiResult<ObjectViewDocument>.Fail("No matching links in open scenes.");
 
-            var loaded = await GrimoireLocalizedObjectLoader.LoadAsync(gameId, item.id, includeLogic: true);
+            var loaded = await GrimoireLocalizedObjectLoader.LoadForLinkAsync(gameId, item.id, catalog,
+                syncedDialogs: syncedDialogs);
             if (!loaded.Success)
                 return ApiResult<ObjectViewDocument>.Fail(loaded.Error, loaded.Code, loaded.HttpStatus);
             if (!GrimoireContentSync.CanApply(context))
                 return ApiResult<ObjectViewDocument>.Fail("The workspace or editor mode changed during sync.");
-            targets.RemoveAll(link => !MatchesObject(link, item) || !link.gameObject.scene.isLoaded);
+            targets.RemoveAll(link => !IsTarget(link) || !link.gameObject.scene.isLoaded);
             if (targets.Count == 0) return ApiResult<ObjectViewDocument>.Fail("The scene links changed during sync.");
 
             foreach (var link in targets)
             {
                 Undo.RecordObject(link, "Sync Grimoire object");
                 link.CachedObjectId = item.id;
-                GrimoireLinkedFieldStore.ApplyFromDocument(link, loaded.Data.Source,
-                    preserveLocalEdits: true, localizedSnapshot: CloneSnapshot(loaded.Data.Snapshot));
+                GrimoireLinkedFieldStore.ApplyLoadedObject(link, loaded.Data, preserveLocalEdits: true, clone: true);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(link);
                 GrimoireObjectCache.Register(link);
             }
             GrimoireObjectCache.NotifyUpdated();
             GrimoireObjectKeyResolver.RememberSummary(gameId, loaded.Data.Source.@object);
             return ApiResult<ObjectViewDocument>.Ok(loaded.Data.Source);
-        }
-
-        private static GrimoireObjectSnapshot CloneSnapshot(
-            GrimoireObjectSnapshot snapshot)
-        {
-            return snapshot == null
-                ? new GrimoireObjectSnapshot()
-                : JsonUtility.FromJson<GrimoireObjectSnapshot>(
-                    JsonUtility.ToJson(snapshot));
         }
 
         private static void Finish(Summary summary)

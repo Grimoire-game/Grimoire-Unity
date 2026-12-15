@@ -92,6 +92,108 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [UnityTest]
+        public System.Collections.IEnumerator DoorWaitsForFinalLineBeforeOpeningLoadingAndNotifyingHandlers()
+        {
+            yield return new EnterPlayMode();
+            CheckDoorSequence();
+            yield return new ExitPlayMode();
+        }
+
+        private void CheckDoorSequence()
+        {
+            _asset = ScriptableObject.CreateInstance<GrimoireDialogAsset>();
+            _asset.SetImportedData("door", "door", "Door", "", "game", "", "none", "first",
+                new List<GrimoireDialogVariable>(), new List<GrimoireDialogNode>
+                {
+                    new GrimoireDialogNode { identifier = "first", text = "Ready?",
+                        next = new GrimoireDialogLink { nextNode = "last" } },
+                    new GrimoireDialogNode { identifier = "last", type = GrimoireDialogNodeType.End, text = "Let's go!" }
+                });
+            _gameObject = new GameObject("Door");
+            var player = _gameObject.AddComponent<GrimoireDialogPlayer>();
+            var door = _gameObject.AddComponent<GrimoireObjectLink>();
+            door.DataSource = GrimoireObjectLinkSource.ConnectedSnapshot;
+            var snapshot = new GrimoireObjectSnapshot { ObjectId = "door" };
+            snapshot.Fields.Add(new GrimoireCachedField { FieldId = "dialog", FieldType = "dialog", Value = "door" });
+            snapshot.Fields.Add(new GrimoireCachedField { FieldId = "open", Kind = "boolean", Value = "false" });
+            snapshot.LogicDialogs.Add(_asset);
+            snapshot.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+                ""version"":4, ""functions"":[{""name"":""OnInteract"",""steps"":[
+                  {""depth"":0,""dialogs"":[{""field"":""dialog""}]},
+                  {""depth"":1,""sets"":[{""left"":{""kind"":""field"",""value"":""open""},
+                    ""op"":""equal"",""right"":{""kind"":""boolean"",""value"":""true""}}]},
+                  {""depth"":1,""conditions"":[{""terms"":[{
+                    ""left"":{""kind"":""field"",""value"":""open""},""op"":""equal"",
+                    ""right"":{""kind"":""boolean"",""value"":""true""}}]}],
+                   ""sets"":[{""left"":{""kind"":""objectField"",""objectId"":""manager"",""value"":""activeScene""},
+                    ""op"":""equal"",""right"":{""kind"":""string"",""value"":""Forest""}}]}]}]}");
+            door.ReplaceSnapshot(snapshot);
+            var manager = new GameObject("Manager").AddComponent<GrimoireObjectLink>();
+            manager.transform.SetParent(_gameObject.transform);
+            manager.DataSource = GrimoireObjectLinkSource.ConnectedSnapshot;
+            var game = new GrimoireObjectSnapshot { ObjectId = "manager" };
+            game.Fields.Add(new GrimoireCachedField { FieldId = "activeScene", Kind = "text", Value = "House" });
+            manager.ReplaceSnapshot(game);
+
+            var events = new List<string>();
+            void Changed(GrimoireObjectLink link, GrimoireRuntimeFieldChange change)
+            {
+                if (link == door || link == manager) events.Add(change.FieldId);
+            }
+            void Triggered(GrimoireObjectLink link, string name)
+            {
+                if (link == door) events.Add(name);
+            }
+            GrimoireObjectLink.RuntimeFieldChanged += Changed;
+            GrimoireObjectLink.FunctionTriggered += Triggered;
+            try
+            {
+                door.OnInteract();
+                Assert.AreEqual("first", player.CurrentLine.NodeId);
+                CollectionAssert.IsEmpty(events);
+                Assert.IsFalse(door.TriggerFunction("OnInteract"), "A busy player must reject a duplicate interaction.");
+                player.Stop();
+                CollectionAssert.IsEmpty(events, "Cancelling must discard the remaining steps and handlers.");
+
+                player.OnDialogEnded.AddListener(() => events.Add("closed"));
+                Assert.IsTrue(door.TriggerFunctionOnCompletion("OnInteract", () => events.Add("completed")));
+                player.Next();
+                Assert.AreEqual("last", player.CurrentLine.NodeId);
+                CollectionAssert.IsEmpty(events);
+                player.Next();
+                Assert.IsFalse(player.IsPlaying);
+                CollectionAssert.AreEqual(new[] { "closed", "open", "activeScene", "completed", "OnInteract" }, events);
+                Assert.IsTrue(manager.TryGetString("activeScene", out var scene));
+                Assert.AreEqual("Forest", scene);
+            }
+            finally
+            {
+                GrimoireObjectLink.RuntimeFieldChanged -= Changed;
+                GrimoireObjectLink.FunctionTriggered -= Triggered;
+            }
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator RegisteringAnotherLinkPreservesLiveLogicTargets()
+        {
+            yield return new EnterPlayMode();
+            _gameObject = new GameObject("Door");
+            var link = _gameObject.AddComponent<GrimoireObjectLink>();
+            var objective = new GrimoireObjectSnapshot { ObjectId = "objective", ObjectKey = "quests/leave" };
+            objective.Fields.Add(new GrimoireCachedField { FieldId = "complete", Kind = "boolean", Value = "false" });
+            link.RememberNestedSnapshot(objective);
+            var other = new GameObject("Another door").AddComponent<GrimoireObjectLink>();
+            other.transform.SetParent(_gameObject.transform);
+            other.RememberNestedSnapshot(JsonUtility.FromJson<GrimoireObjectSnapshot>(JsonUtility.ToJson(objective)));
+            objective.SetFieldValue("complete", "true");
+            GrimoireObjectCache.Register(other);
+            Assert.IsTrue(GrimoireObjectCache.TryGet("quests/leave", out var cached));
+            Assert.AreSame(objective, cached);
+            Assert.IsTrue(cached.TryGetBool("complete", out var done) && done);
+            yield return new ExitPlayMode();
+        }
+
+        [UnityTest]
         public System.Collections.IEnumerator BedCountsCompletedInteractionsWhenItsConditionPasses()
         {
             yield return new EnterPlayMode();

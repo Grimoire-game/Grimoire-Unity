@@ -785,13 +785,40 @@ namespace Grimoire.PluginV2
             }
         }
 
-        /// <summary>Object ids and keys referenced by this snapshot (one hop).</summary>
+        // A linked section can read or write an object which has no reference field on the receiver.
+        internal IEnumerable<string> LogicObjectIds()
+        {
+            if (Logic?.IsSupported != true || Logic.functions == null) yield break;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ObjectId };
+            foreach (var function in Logic.functions)
+            foreach (var step in function?.steps ?? Array.Empty<GrimoireObjectLogic.Step>())
+            {
+                foreach (var group in step?.conditions ?? Array.Empty<GrimoireObjectLogic.Group>())
+                foreach (var id in Targets(group?.terms)) yield return id;
+                foreach (var id in Targets(step?.sets)) yield return id;
+            }
+
+            IEnumerable<string> Targets(GrimoireObjectLogic.Expression[] expressions)
+            {
+                if (expressions == null) yield break;
+                foreach (var row in expressions)
+                {
+                    if (NewTarget(row?.left)) yield return row.left.objectId;
+                    if (NewTarget(row?.right)) yield return row.right.objectId;
+                }
+            }
+
+            bool NewTarget(GrimoireObjectLogic.Operand operand) =>
+                operand?.kind == "objectField" && !string.IsNullOrWhiteSpace(operand.objectId) &&
+                seen.Add(operand.objectId);
+        }
+
+        /// <summary>Object ids and keys referenced by fields and function logic (one hop).</summary>
         public void CollectReferenceKeys(HashSet<string> destination)
         {
-            if (destination == null || _fields == null)
-            {
-                return;
-            }
+            if (destination == null) return;
+            destination.UnionWith(LogicObjectIds());
+            if (_fields == null) return;
 
             for (var i = 0; i < _fields.Count; i++)
             {
@@ -838,12 +865,7 @@ namespace Grimoire.PluginV2
         {
             var result = new List<GrimoireObjectRef>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (_fields == null)
-            {
-                return result;
-            }
-
-            foreach (var field in _fields)
+            foreach (var field in Fields)
             {
                 if (field?.References == null)
                 {
@@ -872,6 +894,8 @@ namespace Grimoire.PluginV2
                 }
             }
 
+            foreach (var id in LogicObjectIds())
+                if (seen.Add(id)) result.Add(new GrimoireObjectRef { Id = id, Kind = "object" });
             return result;
         }
 

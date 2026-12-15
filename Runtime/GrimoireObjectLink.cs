@@ -88,8 +88,9 @@ namespace Grimoire.PluginV2
         public static event Action<GrimoireObjectLink, GrimoireRuntimeFieldChange> RuntimeFieldChanged;
 
         /// <summary>
-        /// Fired by <see cref="TriggerFunction"/> for either source. A game can
-        /// handle functions here when no generated LogicRuntime is imported.
+        /// For a synced function, fires once after its dialogs and linked steps
+        /// finish successfully. Stopping or replacing a dialog cancels the notification.
+        /// Custom-only handlers and Version Database calls are dispatched synchronously.
         /// </summary>
         public static event Action<GrimoireObjectLink, string> FunctionTriggered;
 
@@ -368,14 +369,14 @@ namespace Grimoire.PluginV2
                 if (sameId || sameKey)
                 {
                     _nestedSnapshots[i] = snapshot;
-                    GrimoireObjectCache.Register(snapshot);
+                    GrimoireObjectCache.RegisterNested(snapshot);
                     NestedSnapshotsChanged?.Invoke(this);
                     return;
                 }
             }
 
             _nestedSnapshots.Add(snapshot);
-            GrimoireObjectCache.Register(snapshot);
+            GrimoireObjectCache.RegisterNested(snapshot);
             NestedSnapshotsChanged?.Invoke(this);
         }
 
@@ -553,11 +554,9 @@ namespace Grimoire.PluginV2
             SetFieldValue(fieldName, value.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
 
         /// <summary>
-        /// Fire a named object function through the selected source. Connected snapshots
-        /// run synced steps. Imported
-        /// versions use LogicRuntime. The event also fires in either mode, so
-        /// custom gameplay handlers can use the same call without an export.
-        /// Returns false when no function runtime or handler is available.
+        /// Start a named object function through the selected source. A true result
+        /// means the call was accepted. Use <see cref="TriggerFunctionOnCompletion"/>
+        /// to run gameplay code after the last dialog and linked step.
         /// </summary>
         public bool TriggerFunction(string functionName) => TriggerFunctionOnCompletion(functionName, null);
 
@@ -565,6 +564,19 @@ namespace Grimoire.PluginV2
         public bool TriggerFunctionOnCompletion(string functionName, Action completed)
         {
             if (string.IsNullOrWhiteSpace(functionName)) return false;
+            if (ActiveSource == GrimoireObjectDataSource.ConnectedSnapshot && !_customFunctionsOnly)
+            {
+                var logic = ApiSnapshot?.Logic;
+                var function = logic?.FindFunction(functionName);
+                // A failed or busy authored function must not fall through to custom handlers.
+                if (function != null)
+                    return logic.Trigger(this, function, () =>
+                    {
+                        completed?.Invoke();
+                        FunctionTriggered?.Invoke(this, functionName);
+                    });
+            }
+
             var handled = false;
             if (ActiveSource == GrimoireObjectDataSource.VersionDatabase &&
                 TryGetResolvedVersionKey(out var key))
@@ -572,8 +584,6 @@ namespace Grimoire.PluginV2
                 handled = GrimoireVersionObjectAdapter.TryTriggerFunction(key, functionName);
                 if (handled) completed?.Invoke();
             }
-            if (ActiveSource == GrimoireObjectDataSource.ConnectedSnapshot && !_customFunctionsOnly)
-                handled = ApiSnapshot?.Logic?.Trigger(this, functionName, completed) ?? false;
             var handler = FunctionTriggered;
             if (handler != null)
             {

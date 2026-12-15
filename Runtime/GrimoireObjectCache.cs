@@ -90,8 +90,18 @@ namespace Grimoire.PluginV2
 
             for (var i = 0; i < nested.Count; i++)
             {
-                Register(nested[i]);
+                RegisterNested(nested[i]);
             }
+        }
+
+        internal static void RegisterNested(GrimoireObjectSnapshot snapshot)
+        {
+            // A second link can carry the same starting data. Keep the live object and
+            // any progress already written to it when another link or scene is enabled.
+            if (Application.isPlaying && snapshot != null &&
+                TryGet(string.IsNullOrEmpty(snapshot.ObjectId) ? snapshot.ObjectKey : snapshot.ObjectId, out _))
+                return;
+            Register(snapshot);
         }
 
         public static void Register(GrimoireObjectSnapshot snapshot)
