@@ -106,6 +106,40 @@ selected source. In Version Database mode, `SetFieldValue` also writes to
 `LogicRuntime` in Version Database mode and fires
 `GrimoireObjectLink.FunctionTriggered` in either mode.
 
+### IntelliSense for API-synced objects
+
+Use **Content Library > Pull from Grimoire > Sync everything**, or refresh a single
+Object Link in Edit Mode. The plugin reads the game's template definitions using
+`templates:read` and generates C# in `Assets/GrimoireGenerated/Templates/`.
+Unity recompiles when the schema changes. An object value change uses the same
+generated code.
+
+For a **Character** template with a **Move Speed** field, import the namespace from
+the top of the generated `Game_*.g.cs` file. Your IDE can also suggest the import
+for `CharacterFields`. If your gameplay scripts have an assembly definition, add
+`Grimoire.Generated.Templates` to its references.
+
+```csharp
+if (link.TryAsCharacter(out var red))
+{
+    var speed = red.MoveSpeed;
+}
+```
+
+Typing `red.` lists the template's fields, including inherited fields. Hover over
+a property to read its Grimoire documentation. Each getter reads the Object Link
+by field ID, so local overrides and runtime changes are visible on the next read.
+The conversion checks the exact game and template. Refresh older links once to
+record their template identity.
+
+Numbers return `double`, booleans return `bool`, and vectors return `Vector2` or
+`Vector3`. References return a reference stub or variable element. Multi-value
+fields return typed read-only lists. Missing scalar values use the underlying
+getter's default (zero, false, or empty text), missing references return null,
+and missing lists are empty. Renaming or removing a template field can require
+updating your gameplay code after the next sync. Commit the generated folder
+and its Unity `.meta` files alongside scripts that reference it.
+
 ### Find and call an object's functions
 
 Select an object in **Content Library > Details > Functions**, or select its GameObject

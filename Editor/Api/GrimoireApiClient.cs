@@ -77,6 +77,17 @@ namespace Grimoire.PluginV2.Editor
                 : ApiResult<ObjectSummary[]>.Fail(result.Error, result.Code, result.HttpStatus);
         }
 
+        internal static async Task<ApiResult<TemplateSchema[]>> ListTemplatesAsync(string gameId, int limit, int offset)
+        {
+            var url = BuildUrl("/api/v1/templates", new Dictionary<string, string>
+            {
+                ["game_id"] = gameId, ["limit"] = limit.ToString(), ["offset"] = offset.ToString()
+            });
+            var result = await SendAsync<ListEnvelope<TemplateSchema>>("GET", url, null, ApiAuth.Bearer);
+            return result.Success ? ApiResult<TemplateSchema[]>.Ok(result.Data?.data)
+                : ApiResult<TemplateSchema[]>.Fail(result.Error, result.Code, result.HttpStatus);
+        }
+
         /// <summary>GET /api/v1/dialogs — dialog summaries for a game.</summary>
         public static async Task<ApiResult<DialogSummary[]>> ListDialogsAsync(
             string gameId, string search = null, int limit = 50, int offset = 0)

@@ -49,6 +49,7 @@ namespace Grimoire.PluginV2.Editor
         {
             var summary = new GrimoireSyncEverything.Summary();
             var result = ApiResult<GrimoireSyncEverything.Summary>.Ok(summary);
+            var context = GrimoireContentSync.CurrentContext();
             var processed = 0;
             bool Stop(string message)
             {
@@ -104,12 +105,14 @@ namespace Grimoire.PluginV2.Editor
                 foreach (var obj in Objects)
                 {
                     if (Stop($"Syncing object '{obj.name}'…")) return result;
-                    var synced = await GrimoireSyncEverything.SyncObjectAsync(gameId, obj, catalog, availableDialogs);
+                    var synced = await GrimoireSyncEverything.SyncObjectAsync(gameId, obj, catalog, availableDialogs, refreshTemplates: false);
                     if (synced.Success) summary.Objects++;
                     else summary.Errors.Add($"Object '{obj.name}': {synced.Error}");
                     processed++;
                 }
             }
+            if (Objects.Count > 0 && !Stop("Syncing template field definitions..."))
+                await GrimoireTemplateSync.RefreshAsync(gameId, context, summary.Warnings.Add);
             return result;
         }
     }

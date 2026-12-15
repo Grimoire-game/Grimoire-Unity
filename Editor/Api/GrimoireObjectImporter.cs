@@ -43,7 +43,7 @@ namespace Grimoire.PluginV2.Editor
 
         internal static async Task<ApiResult<ObjectViewDocument>> ImportOneAsync(string gameId, ObjectSummary item,
             GrimoireTranslationCatalog catalog, IReadOnlyDictionary<string, GrimoireDialogAsset> dialogs,
-            Action<string> progress = null)
+            Action<string> progress = null, bool refreshTemplates = true)
         {
             var context = GrimoireContentSync.CurrentContext();
             var errors = new List<string>();
@@ -56,6 +56,8 @@ namespace Grimoire.PluginV2.Editor
                 }, errors.Add, message => Debug.LogWarning("[Grimoire] " + message));
             if (!GrimoireContentSync.CanApply(context)) return ApiResult<ObjectViewDocument>.Fail("The workspace or editor mode changed during sync.");
             if (errors.Count > 0) return ApiResult<ObjectViewDocument>.Fail(string.Join("\n", errors));
+            if (refreshTemplates && docs.ContainsKey(item.id))
+                await GrimoireTemplateSync.RefreshAsync(gameId, context, message => Debug.LogWarning("[Grimoire] " + message));
             return docs.TryGetValue(item.id, out var source) ? ApiResult<ObjectViewDocument>.Ok(source) :
                 ApiResult<ObjectViewDocument>.Fail("The object import was interrupted.");
         }
