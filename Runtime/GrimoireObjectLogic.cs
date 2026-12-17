@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Grimoire.PluginV2.Internal;
 using UnityEngine;
 
@@ -11,7 +13,7 @@ namespace Grimoire.PluginV2
     public sealed class GrimoireObjectLogic
     {
         public int version;
-        public bool IsSupported => version >= 1 && version <= 4;
+        public bool IsSupported => version >= 1 && version <= 5;
         public Function[] functions;
 
         [Serializable] public sealed class Function
@@ -41,6 +43,8 @@ namespace Grimoire.PluginV2
             public Operand left;
             public string op;
             public Operand right;
+
+            internal bool IsEmptyCheck => op == "is_empty" || op == "is_not_empty";
         }
 
         [Serializable] public sealed class Operand
@@ -99,6 +103,23 @@ namespace Grimoire.PluginV2
                 }, link);
                 return true;
             }
+        }
+
+        internal static bool ValueIsEmpty(object value)
+        {
+            if (value == null) return true;
+            if (value is string text)
+            {
+                var plain = Regex.Replace(text, "<[^>]*>", " ");
+                return string.IsNullOrWhiteSpace(plain.Replace("&nbsp;", " ").Replace("&#160;", " "));
+            }
+            if (value is IList entries)
+            {
+                foreach (var entry in entries)
+                    if (!ValueIsEmpty(entry)) return false;
+                return true;
+            }
+            return false;
         }
 
         internal enum Progress { Dialog, Completed, Failed }
@@ -207,7 +228,7 @@ namespace Grimoire.PluginV2
                 throw new InvalidOperationException($"Missing field '{operand.value}' on '{snapshot.ObjectId}'.");
             }
 
-            private object Read(Operand operand)
+            private object Read(Operand operand, bool preserveEmpty = false)
             {
                 switch (operand.kind)
                 {
@@ -217,7 +238,13 @@ namespace Grimoire.PluginV2
                     case "field":
                     case "objectField":
                         var field = Field(operand, out _);
-                        if (!field.IsReferenceField) return GrimoireDialogObjectResolver.ToValue(field);
+                        if (!field.IsReferenceField)
+                        {
+                            // Ordinary numeric comparisons coerce a blank field to zero.
+                            if (preserveEmpty && field.Multiple && field.Values.Count > 0) return field.Values;
+                            if (preserveEmpty && field.Kind == "number") return field.Value;
+                            return GrimoireDialogObjectResolver.ToValue(field);
+                        }
                         var ids = field.ReferencedIds();
                         return ids.Count == 1 ? (object)ids[0] : ids;
                     case "variable":
@@ -372,7 +399,9 @@ namespace Grimoire.PluginV2
 
             private bool Compare(Expression term)
             {
-                var left = Read(term.left);
+                var left = Read(term.left, preserveEmpty: term.IsEmptyCheck);
+                if (term.IsEmptyCheck)
+                    return term.op == "is_empty" ? ValueIsEmpty(left) : !ValueIsEmpty(left);
                 var right = Read(term.right);
                 switch (term.op)
                 {

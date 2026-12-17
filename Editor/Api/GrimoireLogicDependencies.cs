@@ -27,7 +27,8 @@ namespace Grimoire.PluginV2.Editor
                 var expressions = (step.conditions ?? Array.Empty<GrimoireObjectLogic.Group>())
                     .SelectMany(group => group.terms ?? Array.Empty<GrimoireObjectLogic.Expression>())
                     .Concat(step.sets ?? Array.Empty<GrimoireObjectLogic.Expression>());
-                UsesVariables |= expressions.Any(row => row.left.kind == "variable" || row.right.kind == "variable");
+                UsesVariables |= expressions.Any(row => row.left.kind == "variable" ||
+                    (!row.IsEmptyCheck && row.right.kind == "variable"));
                 // A setter can select another dialog for a later step or interaction.
                 foreach (var set in step.sets ?? Array.Empty<GrimoireObjectLogic.Expression>())
                 {

@@ -58,6 +58,53 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [Test]
+        public void EmptyChecksRecurseIntoListsAndArrays()
+        {
+            var empty = new List<object> { null, new[] { " <br> ", "<p>&#160;&nbsp;</p>" }, Array.Empty<int>() };
+            Assert.IsTrue(GrimoireObjectLogic.ValueIsEmpty(empty));
+            foreach (var present in new object[] { 0, false, new object(), "<p>Hello</p>" })
+                Assert.IsFalse(GrimoireObjectLogic.ValueIsEmpty(new object[] { empty, present }));
+        }
+
+        [TestCase("number", "", true)]
+        [TestCase("number", "0", false)]
+        [TestCase("boolean", "false", false)]
+        [TestCase("text", "<p></p><br>&nbsp;&#160;", true)]
+        [TestCase("text", "<p>text</p>", false)]
+        [TestCase("reference", "", true)]
+        [TestCase("reference", "item-id", false)]
+        public void ConnectedFunctionEmptyChecksReadOnlyTheLeftField(string kind, string value, bool empty)
+        {
+            var snapshot = _link.ApiSnapshot;
+            snapshot.Fields.Add(new GrimoireCachedField { FieldId = "input", Kind = kind, Value = value });
+            var marker = new GrimoireCachedField { FieldId = "matched", Kind = "text" };
+            snapshot.Fields.Add(marker);
+            snapshot.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+                ""version"":5, ""functions"":[{""name"":""Check"", ""steps"":[{
+                    ""conditions"":[{""terms"":[{
+                        ""left"":{""kind"":""field"",""value"":""input""}, ""op"":""is_empty"",
+                        ""right"":{""kind"":""objectField"",""objectId"":""missing"",""value"":""unused""}
+                    }]}],
+                    ""sets"":[{""left"":{""kind"":""field"",""value"":""matched""}, ""op"":""equal"",
+                        ""right"":{""kind"":""string"",""value"":""yes""}}]
+                }]}]}");
+            var fn = snapshot.Logic.functions[0];
+            var term = fn.steps[0].conditions[0].terms[0];
+            CollectionAssert.IsEmpty(snapshot.LogicObjectIds());
+            Assert.IsTrue(_link.TriggerFunction("Check"));
+            Assert.AreEqual(empty ? "yes" : "", marker.Value);
+
+            marker.Value = "";
+            term.op = "is_not_empty";
+            term.right.kind = "variable";
+            var dependencies = new GrimoireLogicDependencies();
+            dependencies.Include(snapshot, fn);
+            Assert.IsFalse(dependencies.UsesVariables);
+            Assert.IsTrue(_link.TriggerFunction("Check"));
+            Assert.AreEqual(empty ? "" : "yes", marker.Value);
+        }
+
+        [Test]
         public void ProjectSourceSwitchesReadsWithoutChangingGameCall()
         {
             Assert.IsTrue(_link.TryGetNumber("Health", out var connected));
