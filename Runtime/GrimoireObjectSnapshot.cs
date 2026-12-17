@@ -877,7 +877,7 @@ namespace Grimoire.PluginV2
                 foreach (var row in expressions)
                 {
                     if (NewTarget(row?.left)) yield return row.left.objectId;
-                    if (NewTarget(row?.right)) yield return row.right.objectId;
+                    if (row != null && !row.IsEmptyCheck && NewTarget(row.right)) yield return row.right.objectId;
                 }
             }
 
