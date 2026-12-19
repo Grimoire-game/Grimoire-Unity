@@ -19,6 +19,42 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [Test]
+        public void NestedCallCompletesWithoutSceneReceiverAndRejectsCycles()
+        {
+            var show = new GrimoireObjectLogic.Function { name = "Show" };
+            var target = new GrimoireObjectSnapshot { ObjectId = "notice", ObjectKey = "notice",
+                Logic = new GrimoireObjectLogic { version = 7, functions = new[] { show } } };
+            var use = new GrimoireObjectLogic.Function { name = "OnUse", steps = new[] {
+                new GrimoireObjectLogic.Step { calls = new[] {
+                    new GrimoireDialogFunctionCall { objectId = "notice", functionName = "Show" } } } } };
+            var cookie = new GrimoireObjectSnapshot { ObjectId = "cookie", ObjectKey = "cookie",
+                Logic = new GrimoireObjectLogic { version = 7, functions = new[] { use } } };
+            var completed = new List<string>();
+            void OnComplete(GrimoireObjectSnapshot obj, string name) => completed.Add(obj.ObjectId + "." + name);
+            GrimoireObjectCache.Register(target);
+            GrimoireObjectCache.Register(cookie);
+            GrimoireObjectLogic.FunctionCompleted += OnComplete;
+            try
+            {
+                var call = new GrimoireObjectLogic.Invocation(null, cookie, cookie, use);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Completed, call.Next(out _, out _));
+                CollectionAssert.AreEqual(new[] { "notice.Show", "cookie.OnUse" }, completed);
+                completed.Clear();
+                show.steps = new[] { new GrimoireObjectLogic.Step { calls = new[] {
+                    new GrimoireDialogFunctionCall { objectId = "cookie", functionName = "OnUse" } } } };
+                call = new GrimoireObjectLogic.Invocation(null, cookie, cookie, use);
+                LogAssert.Expect(LogType.Warning, "[Grimoire Logic] notice.Show: Recursive call to 'cookie.OnUse'.");
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Failed, call.Next(out _, out _));
+                Assert.IsEmpty(completed);
+            }
+            finally
+            {
+                GrimoireObjectLogic.FunctionCompleted -= OnComplete;
+                GrimoireObjectCache.Clear();
+            }
+        }
+
+        [Test]
         public void PlayerStartsAtRequestedNodeAndKeepsCurrentDialogOnInvalidNode()
         {
             _asset = ScriptableObject.CreateInstance<GrimoireDialogAsset>();
@@ -40,6 +76,47 @@ namespace Grimoire.PluginV2.Tests
 
             player.StartDialog(_asset);
             Assert.AreEqual("first", player.CurrentLine.NodeId);
+        }
+
+        [Test]
+        public void PrivateFunctionWritesThenPlaysDialogsFromTheLiveFieldOwner()
+        {
+            var receiver = new GrimoireObjectSnapshot { ObjectId = "scene" };
+            var owner = new GrimoireObjectSnapshot { ObjectId = "npc" };
+            var field = new GrimoireCachedField { FieldId = "dialogue", FieldType = "dialog", Value = "before" };
+            owner.Fields.Add(field);
+            // The receiver also has a dialogue field. These actions read the NPC's field.
+            receiver.Fields.Add(new GrimoireCachedField { FieldId = "dialogue", FieldType = "dialog", Value = "wrong" });
+            receiver.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+                ""version"":6, ""functions"":[{""name"":""OnTriggerEnter"", ""steps"":[
+                    {""depth"":0},
+                    {""depth"":1, ""sets"":[{""left"":{""kind"":""objectField"",""objectId"":""npc"",""value"":""dialogue""},
+                        ""op"":""equal"",""right"":{""kind"":""string"",""value"":""after""}}]},
+                    {""depth"":2, ""dialogs"":[{""id"":""after""},{""field"":""dialogue"",""objectId"":""npc"",""start"":""hello""}]}
+                ]}]}");
+            var fn = receiver.Logic.functions[0];
+            var dependencies = new GrimoireLogicDependencies();
+            dependencies.Include(receiver, fn);
+            dependencies.IncludeFieldDialogs(owner, fn, receiver.ObjectId);
+            CollectionAssert.AreEquivalent(new[] { "before", "after" }, dependencies.DialogIds);
+            CollectionAssert.AreEqual(new[] { "npc" }, receiver.LogicObjectIds());
+            _asset = ScriptableObject.CreateInstance<GrimoireDialogAsset>();
+            _asset.SetImportedData("after", "after", "After", "", "game", "", "none", "hello",
+                new List<GrimoireDialogVariable>(), new List<GrimoireDialogNode> { new GrimoireDialogNode { identifier = "hello" } });
+            receiver.LogicDialogs.Add(_asset);
+            GrimoireObjectCache.Register(owner);
+            try
+            {
+                var call = new GrimoireObjectLogic.Invocation(null, receiver, receiver, fn);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Dialog, call.Next(out var dialog, out _));
+                Assert.AreSame(_asset, dialog);
+                Assert.AreEqual("after", field.Value);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Dialog, call.Next(out dialog, out var start));
+                Assert.AreSame(_asset, dialog);
+                Assert.AreEqual("hello", start);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Completed, call.Next(out _, out _));
+            }
+            finally { GrimoireObjectCache.Clear(); }
         }
 
         [UnityTest]

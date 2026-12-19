@@ -34,10 +34,15 @@ namespace Grimoire.PluginV2.Editor
         {
             var dialogs = new HashSet<string>(StringComparer.Ordinal);
             var objects = _objectsByDialog[dialogId] = new HashSet<string>(StringComparer.Ordinal);
+            var pending = new Queue<(string objectId, string functionName)>();
+            var visited = new HashSet<(string, string)>();
             foreach (var node in nodes)
+                if (node.type == "function-call" && !string.IsNullOrWhiteSpace(node.functionCall?.objectId))
+                    pending.Enqueue((node.functionCall.objectId, node.functionCall.functionName));
+            while (pending.Count > 0)
             {
-                var call = node.functionCall;
-                if (node.type != "function-call" || string.IsNullOrWhiteSpace(call?.objectId)) continue;
+                var call = pending.Dequeue();
+                if (!visited.Add(call)) continue;
                 var loaded = await Load(call.objectId, true);
                 if (!loaded.Success)
                 {
@@ -56,14 +61,22 @@ namespace Grimoire.PluginV2.Editor
                 if (!_functions.TryGetValue(call.objectId, out var dependencies))
                     _functions[call.objectId] = dependencies = new GrimoireLogicDependencies();
                 dependencies.Include(snapshot, function);
-                dialogs.UnionWith(dependencies.DialogIds);
-
-                foreach (var id in snapshot.LogicObjectIds(function))
+                foreach (var step in function.steps ?? Array.Empty<GrimoireObjectLogic.Step>())
+                    foreach (var nested in step.calls ?? Array.Empty<GrimoireDialogFunctionCall>())
+                        if (!string.IsNullOrWhiteSpace(nested?.objectId))
+                            pending.Enqueue((nested.objectId, nested.functionName));
+                var ids = snapshot.LogicObjectIds(function).Concat(snapshot.Fields
+                    .SelectMany(field => field.References)
+                    .Where(reference => reference.HasId && reference.CanLoadAsObject)
+                    .Select(reference => reference.Id)).Distinct();
+                foreach (var id in ids)
                 {
-                    if (!objects.Add(id)) continue;
+                    objects.Add(id);
                     var target = await Load(id, false);
                     if (!target.Success) return ApiResult<HashSet<string>>.Fail(target.Error, target.Code, target.HttpStatus);
+                    dependencies.IncludeFieldDialogs(target.Data.Snapshot, function, snapshot.ObjectId);
                 }
+                dialogs.UnionWith(dependencies.DialogIds);
             }
             return ApiResult<HashSet<string>>.Ok(dialogs);
         }

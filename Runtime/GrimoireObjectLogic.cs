@@ -13,8 +13,11 @@ namespace Grimoire.PluginV2
     public sealed class GrimoireObjectLogic
     {
         public int version;
-        public bool IsSupported => version >= 1 && version <= 5;
+        public bool IsSupported => version >= 1 && version <= 7;
         public Function[] functions;
+
+        /// <summary>A public authored function finished, including calls on objects outside the scene.</summary>
+        public static event Action<GrimoireObjectSnapshot, string> FunctionCompleted;
 
         [Serializable] public sealed class Function
         {
@@ -30,6 +33,7 @@ namespace Grimoire.PluginV2
             public string[] joins;
             public Dialog[] dialogs;
             public Expression[] sets;
+            public GrimoireDialogFunctionCall[] calls;
         }
 
         [Serializable] public sealed class Group
@@ -58,6 +62,7 @@ namespace Grimoire.PluginV2
         {
             public string id;
             public string field;
+            public string objectId;
             public string start;
         }
 
@@ -135,6 +140,11 @@ namespace Grimoire.PluginV2
             private int _step;
             private int _dialog;
             private bool _entered;
+            private bool _appliedWrites;
+            private int _callIndex;
+            private Invocation _child;
+            private Invocation _parent;
+            private bool _finished;
 
             internal Invocation(GrimoireObjectLink link, GrimoireObjectSnapshot snapshot,
                 GrimoireObjectSnapshot definition, Function function, Func<bool> cancelled = null)
@@ -176,14 +186,33 @@ namespace Grimoire.PluginV2
                         }
                         var sets = step.sets ?? Array.Empty<Expression>();
                         // An unloaded target must not leave an earlier assignment in this step applied.
-                        if (_definition.Logic.version >= 2)
-                            foreach (var set in sets) ValidateAssignment(set);
-                        foreach (var set in sets)
+                        if (!_appliedWrites)
+                        {
+                            if (_definition.Logic.version >= 2)
+                                foreach (var set in sets) ValidateAssignment(set);
+                            foreach (var set in sets)
+                            {
+                                if (_cancelled?.Invoke() == true) return Progress.Failed;
+                                Set(set);
+                            }
+                            _appliedWrites = true;
+                        }
+                        while (_callIndex < (step.calls?.Length ?? 0))
                         {
                             if (_cancelled?.Invoke() == true) return Progress.Failed;
-                            Set(set);
+                            if (_child == null) _child = BeginCall(step.calls[_callIndex]);
+                            if (_child != null)
+                            {
+                                var progress = _child.Next(out dialog, out start);
+                                if (progress != Progress.Completed) return progress;
+                                if (_child._link) _child._link.NotifyFunctionCompleted(_child._function.name);
+                            }
+                            _child = null;
+                            _callIndex++;
                         }
                         _step++;
+                        _callIndex = 0;
+                        _appliedWrites = false;
                         _dialog = 0;
                         _entered = false;
                     }
@@ -193,7 +222,32 @@ namespace Grimoire.PluginV2
                     Fail(error.Message);
                     return Progress.Failed;
                 }
+                if (!_finished && _cancelled?.Invoke() != true)
+                {
+                    _finished = true;
+                    FunctionCompleted?.Invoke(_snapshot, _function.name);
+                }
                 return Progress.Completed;
+            }
+
+            private Invocation BeginCall(GrimoireDialogFunctionCall call)
+            {
+                if (call == null || string.IsNullOrEmpty(call.objectId) ||
+                    !GrimoireDialogObjectResolver.TryFindLogicTarget(_link, call.objectId, out var link, out var target))
+                    throw new InvalidOperationException($"Cannot resolve called object '{call?.objectId}'.");
+                var function = target.Logic?.FindFunction(call.functionName);
+                if (target.Logic?.IsSupported != true || function == null)
+                    throw new InvalidOperationException($"Missing public function '{call.functionName}' on '{target.ObjectKey}'.");
+                int depth = 0;
+                for (var frame = this; frame != null; frame = frame._parent)
+                    if (++depth >= 64 || (frame._snapshot.ObjectId == target.ObjectId && frame._function.name == function.name))
+                        throw new InvalidOperationException($"Recursive call to '{target.ObjectKey}.{function.name}'.");
+                if (link && link.CustomFunctionsOnly)
+                {
+                    link.NotifyFunctionCompleted(function.name);
+                    return null;
+                }
+                return new Invocation(link, target, target, function, _cancelled) { _parent = this };
             }
 
             private GrimoireDialogAsset ResolveDialog(Dialog action)
@@ -201,8 +255,11 @@ namespace Grimoire.PluginV2
                 var id = action.id;
                 if (!string.IsNullOrEmpty(action.field))
                 {
-                    if (!_snapshot.TryGetField(action.field, out var field))
-                        throw new InvalidOperationException($"Missing dialog field '{action.field}'.");
+                    var field = Field(new Operand
+                    {
+                        kind = string.IsNullOrEmpty(action.objectId) ? "field" : "objectField",
+                        objectId = action.objectId, value = action.field
+                    }, out _);
                     var ids = field.ReferencedIds();
                     if (ids.Count == 0)
                         throw new InvalidOperationException($"Choose a dialog for '{field.DisplayLabel}' in Grimoire and refresh the Object Link.");
