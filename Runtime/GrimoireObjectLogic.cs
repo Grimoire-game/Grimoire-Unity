@@ -189,9 +189,29 @@ namespace Grimoire.PluginV2
                         if (!_appliedWrites && _definition.Logic.version >= 2)
                             foreach (var set in sets) ValidateAssignment(set);
                         if (!_appliedWrites) foreach (var set in sets)
+                        if (!_appliedWrites)
+                        {
+                            if (_definition.Logic.version >= 2)
+                                foreach (var set in sets) ValidateAssignment(set);
+                            foreach (var set in sets)
+                            {
+                                if (_cancelled?.Invoke() == true) return Progress.Failed;
+                                Set(set);
+                            }
+                            _appliedWrites = true;
+                        }
+                        while (_callIndex < (step.calls?.Length ?? 0))
                         {
                             if (_cancelled?.Invoke() == true) return Progress.Failed;
-                            Set(set);
+                            if (_child == null) _child = BeginCall(step.calls[_callIndex]);
+                            if (_child != null)
+                            {
+                                var progress = _child.Next(out dialog, out start);
+                                if (progress != Progress.Completed) return progress;
+                                if (_child._link) _child._link.NotifyFunctionCompleted(_child._function.name);
+                            }
+                            _child = null;
+                            _callIndex++;
                         }
                         _appliedWrites = true;
                         while (_callIndex < (step.calls?.Length ?? 0))

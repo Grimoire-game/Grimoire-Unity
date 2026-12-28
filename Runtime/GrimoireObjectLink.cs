@@ -870,6 +870,7 @@ namespace Grimoire.PluginV2
 
         private void OnEnable()
         {
+            Internal.GrimoireDialogObjectResolver.InvalidateSceneScan();
             GrimoireObjectCache.Register(this);
         }
 

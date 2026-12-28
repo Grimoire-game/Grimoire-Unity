@@ -19,6 +19,42 @@ namespace Grimoire.PluginV2.Tests
         }
 
         [Test]
+        public void NestedCallCompletesWithoutSceneReceiverAndRejectsCycles()
+        {
+            var show = new GrimoireObjectLogic.Function { name = "Show" };
+            var target = new GrimoireObjectSnapshot { ObjectId = "notice", ObjectKey = "notice",
+                Logic = new GrimoireObjectLogic { version = 7, functions = new[] { show } } };
+            var use = new GrimoireObjectLogic.Function { name = "OnUse", steps = new[] {
+                new GrimoireObjectLogic.Step { calls = new[] {
+                    new GrimoireDialogFunctionCall { objectId = "notice", functionName = "Show" } } } } };
+            var cookie = new GrimoireObjectSnapshot { ObjectId = "cookie", ObjectKey = "cookie",
+                Logic = new GrimoireObjectLogic { version = 7, functions = new[] { use } } };
+            var completed = new List<string>();
+            void OnComplete(GrimoireObjectSnapshot obj, string name) => completed.Add(obj.ObjectId + "." + name);
+            GrimoireObjectCache.Register(target);
+            GrimoireObjectCache.Register(cookie);
+            GrimoireObjectLogic.FunctionCompleted += OnComplete;
+            try
+            {
+                var call = new GrimoireObjectLogic.Invocation(null, cookie, cookie, use);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Completed, call.Next(out _, out _));
+                CollectionAssert.AreEqual(new[] { "notice.Show", "cookie.OnUse" }, completed);
+                completed.Clear();
+                show.steps = new[] { new GrimoireObjectLogic.Step { calls = new[] {
+                    new GrimoireDialogFunctionCall { objectId = "cookie", functionName = "OnUse" } } } };
+                call = new GrimoireObjectLogic.Invocation(null, cookie, cookie, use);
+                LogAssert.Expect(LogType.Warning, "[Grimoire Logic] notice.Show: Recursive call to 'cookie.OnUse'.");
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Failed, call.Next(out _, out _));
+                Assert.IsEmpty(completed);
+            }
+            finally
+            {
+                GrimoireObjectLogic.FunctionCompleted -= OnComplete;
+                GrimoireObjectCache.Clear();
+            }
+        }
+
+        [Test]
         public void PlayerStartsAtRequestedNodeAndKeepsCurrentDialogOnInvalidNode()
         {
             _asset = ScriptableObject.CreateInstance<GrimoireDialogAsset>();
