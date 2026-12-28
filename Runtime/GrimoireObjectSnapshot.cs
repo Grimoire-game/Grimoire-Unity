@@ -866,6 +866,10 @@ namespace Grimoire.PluginV2
             foreach (var function in calledFunction == null ? Logic.functions : new[] { calledFunction })
             foreach (var step in function?.steps ?? Array.Empty<GrimoireObjectLogic.Step>())
             {
+                foreach (var call in step?.calls ?? Array.Empty<GrimoireDialogFunctionCall>())
+                    if (!string.IsNullOrEmpty(call?.objectId) && seen.Add(call.objectId)) yield return call.objectId;
+                foreach (var dialog in step?.dialogs ?? Array.Empty<GrimoireObjectLogic.Dialog>())
+                    if (!string.IsNullOrEmpty(dialog?.objectId) && seen.Add(dialog.objectId)) yield return dialog.objectId;
                 foreach (var group in step?.conditions ?? Array.Empty<GrimoireObjectLogic.Group>())
                 foreach (var id in Targets(group?.terms)) yield return id;
                 foreach (var id in Targets(step?.sets)) yield return id;

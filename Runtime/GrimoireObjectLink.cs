@@ -105,8 +105,17 @@ namespace Grimoire.PluginV2
             foreach (var field in _linkedFields)
                 if (field.IsDeviated) _assetSnapshot.SetFieldValue(field.FieldId, field.LocalValue);
             _assetNested = new List<GrimoireObjectSnapshot>();
-            foreach (var reference in _objectAsset.References)
-                if (reference) _assetNested.Add(reference.CopySnapshot());
+            var visited = new HashSet<GrimoireObjectAsset> { _objectAsset };
+            void AddDependencies(GrimoireObjectAsset owner)
+            {
+                foreach (var reference in owner.References)
+                {
+                    if (!reference || !visited.Add(reference)) continue;
+                    _assetNested.Add(reference.CopySnapshot());
+                    AddDependencies(reference);
+                }
+            }
+            AddDependencies(_objectAsset);
             foreach (var nested in _nestedSnapshots)
                 if (nested != null && !_assetNested.Exists(item => item.ObjectId == nested.ObjectId))
                     _assetNested.Add(nested);

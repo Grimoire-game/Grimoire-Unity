@@ -42,6 +42,47 @@ namespace Grimoire.PluginV2.Tests
             Assert.AreEqual("first", player.CurrentLine.NodeId);
         }
 
+        [Test]
+        public void PrivateFunctionWritesThenPlaysDialogsFromTheLiveFieldOwner()
+        {
+            var receiver = new GrimoireObjectSnapshot { ObjectId = "scene" };
+            var owner = new GrimoireObjectSnapshot { ObjectId = "npc" };
+            var field = new GrimoireCachedField { FieldId = "dialogue", FieldType = "dialog", Value = "before" };
+            owner.Fields.Add(field);
+            // The receiver also has a dialogue field. These actions read the NPC's field.
+            receiver.Fields.Add(new GrimoireCachedField { FieldId = "dialogue", FieldType = "dialog", Value = "wrong" });
+            receiver.Logic = JsonUtility.FromJson<GrimoireObjectLogic>(@"{
+                ""version"":6, ""functions"":[{""name"":""OnTriggerEnter"", ""steps"":[
+                    {""depth"":0},
+                    {""depth"":1, ""sets"":[{""left"":{""kind"":""objectField"",""objectId"":""npc"",""value"":""dialogue""},
+                        ""op"":""equal"",""right"":{""kind"":""string"",""value"":""after""}}]},
+                    {""depth"":2, ""dialogs"":[{""id"":""after""},{""field"":""dialogue"",""objectId"":""npc"",""start"":""hello""}]}
+                ]}]}");
+            var fn = receiver.Logic.functions[0];
+            var dependencies = new GrimoireLogicDependencies();
+            dependencies.Include(receiver, fn);
+            dependencies.IncludeFieldDialogs(owner, fn, receiver.ObjectId);
+            CollectionAssert.AreEquivalent(new[] { "before", "after" }, dependencies.DialogIds);
+            CollectionAssert.AreEqual(new[] { "npc" }, receiver.LogicObjectIds());
+            _asset = ScriptableObject.CreateInstance<GrimoireDialogAsset>();
+            _asset.SetImportedData("after", "after", "After", "", "game", "", "none", "hello",
+                new List<GrimoireDialogVariable>(), new List<GrimoireDialogNode> { new GrimoireDialogNode { identifier = "hello" } });
+            receiver.LogicDialogs.Add(_asset);
+            GrimoireObjectCache.Register(owner);
+            try
+            {
+                var call = new GrimoireObjectLogic.Invocation(null, receiver, receiver, fn);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Dialog, call.Next(out var dialog, out _));
+                Assert.AreSame(_asset, dialog);
+                Assert.AreEqual("after", field.Value);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Dialog, call.Next(out dialog, out var start));
+                Assert.AreSame(_asset, dialog);
+                Assert.AreEqual("hello", start);
+                Assert.AreEqual(GrimoireObjectLogic.Progress.Completed, call.Next(out _, out _));
+            }
+            finally { GrimoireObjectCache.Clear(); }
+        }
+
         [UnityTest]
         public System.Collections.IEnumerator ConnectedFunctionRunsSharedEffectsOnlyAfterItsDialogCompletes()
         {
