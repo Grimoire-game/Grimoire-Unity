@@ -186,6 +186,9 @@ namespace Grimoire.PluginV2
                         }
                         var sets = step.sets ?? Array.Empty<Expression>();
                         // An unloaded target must not leave an earlier assignment in this step applied.
+                        if (!_appliedWrites && _definition.Logic.version >= 2)
+                            foreach (var set in sets) ValidateAssignment(set);
+                        if (!_appliedWrites) foreach (var set in sets)
                         if (!_appliedWrites)
                         {
                             if (_definition.Logic.version >= 2)
@@ -197,6 +200,20 @@ namespace Grimoire.PluginV2
                             }
                             _appliedWrites = true;
                         }
+                        while (_callIndex < (step.calls?.Length ?? 0))
+                        {
+                            if (_cancelled?.Invoke() == true) return Progress.Failed;
+                            if (_child == null) _child = BeginCall(step.calls[_callIndex]);
+                            if (_child != null)
+                            {
+                                var progress = _child.Next(out dialog, out start);
+                                if (progress != Progress.Completed) return progress;
+                                if (_child._link) _child._link.NotifyFunctionCompleted(_child._function.name);
+                            }
+                            _child = null;
+                            _callIndex++;
+                        }
+                        _appliedWrites = true;
                         while (_callIndex < (step.calls?.Length ?? 0))
                         {
                             if (_cancelled?.Invoke() == true) return Progress.Failed;

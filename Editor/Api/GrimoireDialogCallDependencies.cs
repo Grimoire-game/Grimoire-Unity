@@ -65,6 +65,7 @@ namespace Grimoire.PluginV2.Editor
                     foreach (var nested in step.calls ?? Array.Empty<GrimoireDialogFunctionCall>())
                         if (!string.IsNullOrWhiteSpace(nested?.objectId))
                             pending.Enqueue((nested.objectId, nested.functionName));
+                foreach (var id in snapshot.LogicObjectIds(function))
                 var ids = snapshot.LogicObjectIds(function).Concat(snapshot.Fields
                     .SelectMany(field => field.References)
                     .Where(reference => reference.HasId && reference.CanLoadAsObject)
